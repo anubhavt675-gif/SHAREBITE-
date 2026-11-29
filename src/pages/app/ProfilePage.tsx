@@ -9,10 +9,21 @@ import { supabase } from '../../lib/supabase';
 import styles from './ProfilePage.module.css';
 
 export default function ProfilePage() {
-  const { user, updateProfile, switchRole } = useAuth();
+  const { user, updateProfile, switchRole, isSwitchingRole } = useAuth();
   const navigate = useNavigate();
   const [switchingRole, setSwitchingRole] = useState(false);
   const canonicalRole = normalizeRole(user?.role);
+
+  const handleSwitchToRole = async (targetRole: 'donor' | 'rider' | 'ngo') => {
+    if (switchingRole || isSwitchingRole) return;
+    setSwitchingRole(true);
+    try {
+      const switched = await switchRole(targetRole);
+      navigate(getSafeDashboardPath(switched.role), { replace: true });
+    } finally {
+      setSwitchingRole(false);
+    }
+  };
   const isRider = canonicalRole === 'rider';
   const isNgo = canonicalRole === 'ngo';
   const [riderRec, setRiderRec] = useState<RiderProfileRecord | null>(null);
@@ -231,65 +242,137 @@ export default function ProfilePage() {
               <label className={styles.label}>Role</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <p className={styles.value} style={{ textTransform: 'capitalize', margin: 0 }}>{user?.role}</p>
-                {user?.role === 'donor' && (
-                  <button
-                    type="button"
-                    disabled={switchingRole}
-                    onClick={async () => {
-                      setSwitchingRole(true);
-                      try {
-                        const switched = await switchRole('rider');
-                        navigate(getSafeDashboardPath(switched.role));
-                      } finally {
-                        setSwitchingRole(false);
-                      }
-                    }}
-                    style={{
-                      background: '#FFF7ED',
-                      border: '1px solid #EA580C',
-                      color: '#EA580C',
-                      padding: '4px 10px',
-                      borderRadius: 6,
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                    }}
-                  >
-                    <Bike size={13} /> {switchingRole ? 'Switching...' : 'Switch to Rider Mode'}
-                  </button>
+                {canonicalRole === 'donor' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={switchingRole || isSwitchingRole}
+                      onClick={() => handleSwitchToRole('rider')}
+                      style={{
+                        background: '#FFF7ED',
+                        border: '1px solid #EA580C',
+                        color: '#EA580C',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Bike size={13} /> {switchingRole ? 'Switching...' : 'Switch to Rider Mode'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={switchingRole || isSwitchingRole}
+                      onClick={() => handleSwitchToRole('ngo')}
+                      style={{
+                        background: '#FEF3C7',
+                        border: '1px solid #D97706',
+                        color: '#D97706',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Building2 size={13} /> {switchingRole ? 'Switching...' : 'Switch to NGO Mode'}
+                    </button>
+                  </>
                 )}
-                {user?.role === 'rider' && (
-                  <button
-                    type="button"
-                    disabled={switchingRole}
-                    onClick={async () => {
-                      setSwitchingRole(true);
-                      try {
-                        const switched = await switchRole('donor');
-                        navigate(getSafeDashboardPath(switched.role));
-                      } finally {
-                        setSwitchingRole(false);
-                      }
-                    }}
-                    style={{
-                      background: '#F0FDF4',
-                      border: '1px solid #16A34A',
-                      color: '#16A34A',
-                      padding: '4px 10px',
-                      borderRadius: 6,
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                    }}
-                  >
-                    <Utensils size={13} /> {switchingRole ? 'Switching...' : 'Switch to Donor Mode'}
-                  </button>
+                {canonicalRole === 'rider' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={switchingRole || isSwitchingRole}
+                      onClick={() => handleSwitchToRole('donor')}
+                      style={{
+                        background: '#F0FDF4',
+                        border: '1px solid #16A34A',
+                        color: '#16A34A',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Utensils size={13} /> {switchingRole ? 'Switching...' : 'Switch to Donor Mode'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={switchingRole || isSwitchingRole}
+                      onClick={() => handleSwitchToRole('ngo')}
+                      style={{
+                        background: '#FEF3C7',
+                        border: '1px solid #D97706',
+                        color: '#D97706',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Building2 size={13} /> {switchingRole ? 'Switching...' : 'Switch to NGO Mode'}
+                    </button>
+                  </>
+                )}
+                {canonicalRole === 'ngo' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={switchingRole || isSwitchingRole}
+                      onClick={() => handleSwitchToRole('donor')}
+                      style={{
+                        background: '#F0FDF4',
+                        border: '1px solid #16A34A',
+                        color: '#16A34A',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Utensils size={13} /> {switchingRole ? 'Switching...' : 'Switch to Donor Mode'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={switchingRole || isSwitchingRole}
+                      onClick={() => handleSwitchToRole('rider')}
+                      style={{
+                        background: '#FFF7ED',
+                        border: '1px solid #EA580C',
+                        color: '#EA580C',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Bike size={13} /> {switchingRole ? 'Switching...' : 'Switch to Rider Mode'}
+                    </button>
+                  </>
                 )}
               </div>
             </div>

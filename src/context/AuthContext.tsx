@@ -29,6 +29,7 @@ interface AuthContextType {
   signInWithGoogle: (intendedRole: 'donor' | 'acceptor' | 'rider') => Promise<void>;
   handleOAuthCallback: () => Promise<User>;
   switchRole: (targetRole: 'donor' | 'rider' | 'ngo' | 'community') => Promise<User>;
+  isSwitchingRole: boolean;
   logout: () => Promise<void>;
   updateProfile: (updates: Partial<User>) => Promise<void>;
   resetPasswordForEmail: (email: string) => Promise<void>;
@@ -47,8 +48,10 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('initializing');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isSwitchingRole, setIsSwitchingRole] = useState(false);
 
   const requestSeqRef = useRef(0);
+  const isSwitchingRoleRef = useRef(false);
   const activeUserIdRef = useRef<string | null>(null);
   const authenticatedUserRef = useRef<User | null>(null);
   const lastProfileSyncAtRef = useRef<number>(0);
@@ -85,6 +88,11 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
 
   const loadProfileForSession = useCallback(
     async (session: Session | null, eventReason: string) => {
+      // Abort background profile synchronization if a manual role switch is actively in-flight
+      if (isSwitchingRoleRef.current) {
+        return;
+      }
+
       const seq = ++requestSeqRef.current;
 
       if (!session?.user) {
@@ -144,7 +152,7 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
 
       const result = await AuthService.fetchAuthoritativeProfile(sessionUserId);
 
-      if (!mountedRef.current || seq !== requestSeqRef.current) {
+      if (!mountedRef.current || seq !== requestSeqRef.current || isSwitchingRoleRef.current) {
         return;
       }
 
@@ -364,10 +372,34 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
 
   const switchRole = useCallback(
     async (targetRole: 'donor' | 'rider' | 'ngo' | 'community'): Promise<User> => {
-      const switchedUser = await AuthService.switchRole(targetRole);
-      setUserIfChanged(switchedUser);
-      lastProfileSyncAtRef.current = Date.now();
-      return switchedUser;
+      // If already switching, return current user if already matching target
+      if (isSwitchingRoleRef.current && authenticatedUserRef.current) {
+        return authenticatedUserRef.current;
+      }
+
+      isSwitchingRoleRef.current = true;
+      if (mountedRef.current) {
+        setIsSwitchingRole(true);
+      }
+
+      // Invalidate any background profile fetches in progress
+      const switchSeq = ++requestSeqRef.current;
+
+      try {
+        const switchedUser = await AuthService.switchRole(targetRole);
+        if (mountedRef.current && switchSeq === requestSeqRef.current) {
+          activeUserIdRef.current = switchedUser.id;
+          authenticatedUserRef.current = switchedUser;
+          lastProfileSyncAtRef.current = Date.now();
+          setUserIfChanged(switchedUser);
+        }
+        return switchedUser;
+      } finally {
+        isSwitchingRoleRef.current = false;
+        if (mountedRef.current) {
+          setIsSwitchingRole(false);
+        }
+      }
     },
     [setUserIfChanged]
   );
@@ -409,6 +441,7 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
       loading,
       authStatus,
       authError,
+      isSwitchingRole,
       retryAuth,
       login,
       loginAsDemo,
@@ -427,6 +460,7 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
       loading,
       authStatus,
       authError,
+      isSwitchingRole,
       retryAuth,
       login,
       loginAsDemo,

@@ -9,9 +9,9 @@ import AuthStateScreen from '../states/AuthStateScreen';
  * dashboard matching their trusted profile role in Supabase.
  */
 export default function RoleBasedDashboard() {
-  const { user, authStatus, authError, retryAuth, logout } = useAuth();
+  const { user, authStatus, authError, retryAuth, logout, isSwitchingRole } = useAuth();
 
-  if (authStatus === 'initializing' || authStatus === 'loading_profile') {
+  if (authStatus === 'initializing' || authStatus === 'loading_profile' || isSwitchingRole) {
     return <AuthStateScreen mode="loading" message="Loading your dashboard..." />;
   }
 

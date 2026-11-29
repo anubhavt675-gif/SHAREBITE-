@@ -16,7 +16,7 @@ import { supabase } from '../../lib/supabase';
 import styles from './AppShell.module.css';
 
 function RiderTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
-  const { user, logout, switchRole } = useAuth();
+  const { user, logout, switchRole, isSwitchingRole } = useAuth();
   const navigate = useNavigate();
   const userId = user?.id;
 
@@ -153,14 +153,14 @@ function RiderTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                 type="button"
                 className={styles.riderDropItem}
                 style={{ color: '#16A34A', fontWeight: 600 }}
-                disabled={switchingRole}
+                disabled={switchingRole || isSwitchingRole}
                 onClick={async () => {
                   setMenuOpen(false);
                   setSwitchingRole(true);
                   try {
                     const switched = await switchRole('donor');
                     const dest = getSafeDashboardPath(switched.role);
-                    navigate(dest);
+                    navigate(dest, { replace: true });
                   } finally {
                     setSwitchingRole(false);
                   }
@@ -172,14 +172,14 @@ function RiderTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                 type="button"
                 className={styles.riderDropItem}
                 style={{ color: '#EA580C', fontWeight: 600 }}
-                disabled={switchingRole}
+                disabled={switchingRole || isSwitchingRole}
                 onClick={async () => {
                   setMenuOpen(false);
                   setSwitchingRole(true);
                   try {
                     const switched = await switchRole('ngo');
                     const dest = getSafeDashboardPath(switched.role);
-                    navigate(dest);
+                    navigate(dest, { replace: true });
                   } finally {
                     setSwitchingRole(false);
                   }
@@ -207,7 +207,7 @@ function RiderTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
 }
 
 function NGOTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
-  const { user, logout } = useAuth();
+  const { user, logout, switchRole, isSwitchingRole } = useAuth();
   const navigate = useNavigate();
   const userId = user?.id;
 
@@ -215,6 +215,7 @@ function NGOTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const [toggling, setToggling] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [switchingRole, setSwitchingRole] = useState(false);
 
   useEffect(() => {
     if (!userId) return;
@@ -356,6 +357,44 @@ function NGOTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               <Link to="/settings" className={styles.riderDropItem} onClick={() => setMenuOpen(false)}>
                 <Settings size={14} /> Settings
               </Link>
+              <button
+                type="button"
+                className={styles.riderDropItem}
+                style={{ color: '#16A34A', fontWeight: 600 }}
+                disabled={switchingRole || isSwitchingRole}
+                onClick={async () => {
+                  setMenuOpen(false);
+                  setSwitchingRole(true);
+                  try {
+                    const switched = await switchRole('donor');
+                    const dest = getSafeDashboardPath(switched.role);
+                    navigate(dest, { replace: true });
+                  } finally {
+                    setSwitchingRole(false);
+                  }
+                }}
+              >
+                🍲 Switch to Donor Portal
+              </button>
+              <button
+                type="button"
+                className={styles.riderDropItem}
+                style={{ color: '#EA580C', fontWeight: 600 }}
+                disabled={switchingRole || isSwitchingRole}
+                onClick={async () => {
+                  setMenuOpen(false);
+                  setSwitchingRole(true);
+                  try {
+                    const switched = await switchRole('rider');
+                    const dest = getSafeDashboardPath(switched.role);
+                    navigate(dest, { replace: true });
+                  } finally {
+                    setSwitchingRole(false);
+                  }
+                }}
+              >
+                🛵 Switch to Rider Portal
+              </button>
               <button
                 type="button"
                 className={`${styles.riderDropItem} ${styles.riderDropDanger}`}

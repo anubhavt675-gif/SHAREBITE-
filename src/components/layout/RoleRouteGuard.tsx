@@ -18,11 +18,16 @@ interface RoleRouteGuardProps {
  * whenever an explicit portal switch button updated user.role before route transition completed).
  */
 export default function RoleRouteGuard({ allowedRoles, children, fallbackPath }: RoleRouteGuardProps) {
-  const { user, authStatus, authError, retryAuth, logout } = useAuth();
+  const { user, authStatus, authError, retryAuth, logout, isSwitchingRole } = useAuth();
   const location = useLocation();
 
-  if (authStatus === 'initializing' || authStatus === 'loading_profile') {
-    return <AuthStateScreen mode="loading" message="Verifying route permissions..." />;
+  if (authStatus === 'initializing' || authStatus === 'loading_profile' || isSwitchingRole) {
+    return (
+      <AuthStateScreen
+        mode="loading"
+        message={isSwitchingRole ? 'Switching portal...' : 'Verifying route permissions...'}
+      />
+    );
   }
 
   if (authStatus === 'error' || authStatus === 'profile_missing' || authStatus === 'invalid_role') {

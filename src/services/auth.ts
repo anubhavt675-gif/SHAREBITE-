@@ -172,7 +172,14 @@ function mapProfileToUser(profile: Record<string, any>): User {
     fallbackName;
 
   const scopedOverride = getScopedRoleOverride(profile.id);
+  const dbRoleCanonical = normalizeRole(profile.role);
   const effectiveRole: UserRole = (scopedOverride || profile.role) as UserRole;
+
+  // If no scoped override existed yet but database has a valid portal role,
+  // seed it so subsequent tab switches or refreshes stay perfectly in sync.
+  if (!scopedOverride && dbRoleCanonical && (dbRoleCanonical === 'donor' || dbRoleCanonical === 'rider' || dbRoleCanonical === 'ngo')) {
+    setScopedRoleOverride(profile.id, dbRoleCanonical);
+  }
 
   return {
     id: profile.id,
