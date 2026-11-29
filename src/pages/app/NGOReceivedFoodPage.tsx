@@ -28,7 +28,7 @@ function getInventoryStatus(rec: DistributionRecord): {
   if (rec.safetyConcern || rec.status === 'rejected') {
     return { label: 'REJECTED', tone: styles.pillRed };
   }
-  if (rec.status === 'discarded') {
+  if (rec.status === 'discarded' || rec.status === 'cancelled') {
     return { label: 'DISCARDED', tone: styles.pillMuted };
   }
   if (rec.quantityRemaining <= 0 && rec.quantityDistributed > 0) {

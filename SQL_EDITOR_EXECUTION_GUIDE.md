@@ -173,6 +173,6 @@ drop function if exists public.submit_ngo_verification(text, text, text, text, t
 drop function if exists public.admin_review_ngo_verification(uuid, text, text, text);
 drop function if exists public.check_expiring_inventory_alerts(uuid);
 drop function if exists public.contribute_to_food_request(uuid, uuid, numeric, text);
-drop function if exists public.notify_nearby_donors_on_food_request(uuid);
-drop function if exists public.get_recommended_ngos_for_listing(uuid, integer);
+drop function if exists public.notify_nearby_donors_on_food_request();
+drop function if exists public.get_recommended_ngos_for_listing(uuid, double precision);
 ```

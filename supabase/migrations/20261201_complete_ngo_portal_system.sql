@@ -55,13 +55,13 @@ set
   food_category = coalesce(dr.food_category, fl.category::text, 'Other'),
   expiry_at = coalesce(dr.expiry_at, fl.available_until),
   inspection_status = case
-    when dr.safety_concern or dr.status = 'rejected' then 'rejected'
+    when dr.safety_concern or dr.status::text in ('rejected', 'cancelled') then 'rejected'
     when dr.quantity_rejected > 0 and greatest(0, dr.quantity_received - dr.quantity_rejected) > 0 then 'partially_approved'
     else coalesce(nullif(dr.inspection_status, ''), 'approved')
   end,
   inventory_status = case
-    when dr.status = 'discarded' then 'discarded'
-    when dr.safety_concern or dr.status = 'rejected' then 'rejected'
+    when dr.status::text = 'discarded' or coalesce(dr.discarded_quantity, 0) >= greatest(1, coalesce(dr.quantity_received, 1)) then 'discarded'
+    when dr.safety_concern or dr.status::text in ('rejected', 'cancelled') then 'rejected'
     when coalesce(dr.quantity_remaining, 0) <= 0 and coalesce(dr.quantity_distributed, 0) > 0 then 'fully_distributed'
     when coalesce(dr.quantity_distributed, 0) > 0 and coalesce(dr.quantity_remaining, 0) > 0 then 'partially_distributed'
     else 'available'
@@ -205,23 +205,32 @@ create table if not exists public.ngo_verifications (
   ngo_id uuid not null unique references public.profiles(id) on delete cascade,
   organization_name text not null,
   registration_number text not null,
-  registration_type text not null default 'NGO / Trust / Society',
-  official_email text not null,
-  official_phone text not null,
-  organization_address text not null,
-  city text not null,
-  representative_name text not null,
-  representative_role text,
-  representative_phone text,
+  registration_type text not null default 'NGO Darpan / 12A / 80G',
+  contact_person text not null default '',
+  contact_phone text,
+  address text not null default '',
+  city text,
+  state text,
+  pincode text,
   document_paths text[] not null default '{}',
   status text not null default 'pending'
     check (status in ('pending', 'under_review', 'verified', 'rejected')),
+  reviewer_id uuid references public.profiles(id) on delete set null,
   reviewer_notes text,
-  reviewed_by uuid references public.profiles(id) on delete set null,
-  reviewed_at timestamptz,
+  rejection_reason text,
   submitted_at timestamptz not null default now(),
+  reviewed_at timestamptz,
   updated_at timestamptz not null default now()
 );
+
+alter table public.ngo_verifications
+  add column if not exists contact_person text not null default '',
+  add column if not exists contact_phone text,
+  add column if not exists address text not null default '',
+  add column if not exists state text,
+  add column if not exists pincode text,
+  add column if not exists reviewer_id uuid references public.profiles(id) on delete set null,
+  add column if not exists rejection_reason text;
 
 create index if not exists idx_ngo_verifications_status on public.ngo_verifications (status, submitted_at desc);
 
@@ -463,10 +472,10 @@ create trigger trg_notify_donors_on_food_request
 -- 6b. Multi-Donor Atomic Contribution Toward NGO Food Request
 drop function if exists public.contribute_to_food_request(uuid, uuid, numeric, text);
 create or replace function public.contribute_to_food_request(
-  p_request_id      uuid,
-  p_food_listing_id uuid,
-  p_quantity        numeric,
-  p_notes           text default null
+  p_food_request_id      uuid,
+  p_food_listing_id      uuid,
+  p_quantity_contributed numeric,
+  p_notes                text default null
 )
 returns jsonb
 security definer
@@ -487,7 +496,7 @@ begin
     raise exception 'Authentication required';
   end if;
 
-  select * into v_req from public.food_requests where id = p_request_id for update;
+  select * into v_req from public.food_requests where id = p_food_request_id for update;
   if not found then
     raise exception 'Food request not found';
   end if;
@@ -497,7 +506,7 @@ begin
   end if;
 
   if v_req.needed_by is not null and v_req.needed_by <= now() then
-    update public.food_requests set status = 'EXPIRED', updated_at = now() where id = p_request_id;
+    update public.food_requests set status = 'EXPIRED', updated_at = now() where id = p_food_request_id;
     raise exception 'This food request deadline has passed';
   end if;
 
@@ -511,11 +520,11 @@ begin
 
   v_remaining := greatest(0, coalesce(v_req.required_quantity, 0) - coalesce(v_req.fulfilled_quantity, 0));
   if v_remaining <= 0 then
-    update public.food_requests set status = 'FULFILLED', updated_at = now() where id = p_request_id;
+    update public.food_requests set status = 'FULFILLED', updated_at = now() where id = p_food_request_id;
     raise exception 'OVER_ALLOCATION: This food request is already 100%% fulfilled.';
   end if;
 
-  v_alloc := greatest(0, coalesce(p_quantity, 0));
+  v_alloc := greatest(0, coalesce(p_quantity_contributed, 0));
   if v_alloc <= 0 then
     raise exception 'Contribution quantity must be positive';
   end if;
@@ -529,7 +538,7 @@ begin
     quantity_contributed, quantity_unit, status, notes
   )
   values (
-    p_request_id, v_uid, p_food_listing_id,
+    p_food_request_id, v_uid, p_food_listing_id,
     v_alloc, coalesce(v_req.quantity_unit, v_listing.quantity_unit, 'servings'),
     'confirmed', p_notes
   )
@@ -546,7 +555,7 @@ begin
     fulfilled_quantity = v_new_fulfill,
     status = v_new_status,
     updated_at = now()
-  where id = p_request_id;
+  where id = p_food_request_id;
 
   select coalesce(organization_name, full_name, 'A Donor') into v_donor_name
   from public.profiles where id = v_uid;
@@ -559,7 +568,7 @@ begin
     case when v_new_status = 'FULFILLED' then 'Food Request Fully Fulfilled!' else 'New Donor Contribution Received!' end,
     v_donor_name || ' contributed ' || v_alloc || ' ' || coalesce(v_req.quantity_unit, 'servings') || ' toward "' || coalesce(v_req.title, 'your request') || '".',
     jsonb_build_object(
-      'food_request_id', p_request_id,
+      'food_request_id', p_food_request_id,
       'contribution_id', v_contrib_id,
       'food_listing_id', p_food_listing_id,
       'fulfilled_quantity', v_new_fulfill,
@@ -988,7 +997,7 @@ begin
       p_inspection_notes,
       v_safety_flag,
       p_rejection_reason,
-      case when v_safety_flag then 'rejected' else 'received' end,
+      case when v_safety_flag then 'cancelled'::public.distribution_status else 'in_progress'::public.distribution_status end,
       now(),
       'SB-' || to_char(now(), 'YYYYMMDD') || '-' || upper(substring(gen_random_uuid()::text, 1, 6)),
       coalesce(v_food.title, v_task.food_title, 'Rescued Food'),
@@ -1008,7 +1017,7 @@ begin
       condition_notes = coalesce(p_inspection_notes, condition_notes),
       safety_concern = v_safety_flag,
       safety_notes = coalesce(p_rejection_reason, safety_notes),
-      status = case when v_safety_flag then 'rejected' else status end,
+      status = case when v_safety_flag then 'cancelled'::public.distribution_status else status end,
       storage_location = coalesce(p_storage_location, storage_location),
       inspection_status = p_decision,
       inventory_status = v_inv_status,
@@ -1128,7 +1137,7 @@ begin
     raise exception 'Unauthorized: cannot distribute another NGO''s inventory';
   end if;
 
-  if v_rec.safety_concern or v_rec.status = 'rejected' or v_rec.inspection_status in ('rejected', 'quarantined') or v_rec.inventory_status in ('rejected', 'quarantined', 'discarded', 'expired') then
+  if v_rec.safety_concern or v_rec.status::text in ('rejected', 'cancelled') or v_rec.inspection_status in ('rejected', 'quarantined') or v_rec.inventory_status in ('rejected', 'quarantined', 'discarded', 'expired') then
     raise exception 'BLOCKED: Rejected, quarantined, discarded, or expired food cannot be distributed.';
   end if;
 
@@ -1185,7 +1194,7 @@ begin
     people_served = coalesce(people_served, 0) + greatest(0, coalesce(p_people_served, 0)),
     distribution_location = coalesce(nullif(trim(p_distribution_location), ''), distribution_location),
     distribution_method = coalesce(nullif(trim(p_distribution_method), ''), distribution_method),
-    status = case when v_new_rem = 0 then 'distributed' else 'partial' end,
+    status = case when v_new_rem = 0 then 'completed'::public.distribution_status else 'partial'::public.distribution_status end,
     inventory_status = v_new_inv_st,
     updated_at = now()
   where id = p_distribution_record_id;
@@ -1230,12 +1239,12 @@ grant execute on function public.record_batch_distribution(uuid, numeric, intege
 -- 6g. Safe Inventory Batch Action (Discard / Quarantine / Update Storage / Expire Sweep)
 drop function if exists public.manage_inventory_batch(uuid, text, text, text);
 create or replace function public.manage_inventory_batch(
-  p_batch_id uuid,
-  p_action   text,
-  p_value    text default null,
-  p_notes    text default null
+  p_distribution_record_id uuid,
+  p_action                 text,
+  p_storage_location       text default null,
+  p_notes                  text default null
 )
-returns boolean
+returns jsonb
 security definer
 set search_path = public
 language plpgsql as $$
@@ -1244,7 +1253,7 @@ declare
   v_rec public.distribution_records%rowtype;
 begin
   if v_uid is null then raise exception 'Authentication required'; end if;
-  select * into v_rec from public.distribution_records where id = p_batch_id for update;
+  select * into v_rec from public.distribution_records where id = p_distribution_record_id for update;
   if not found then raise exception 'Inventory batch not found'; end if;
   if v_rec.ngo_id <> v_uid and public.get_auth_user_role() <> 'admin' then
     raise exception 'Unauthorized';
@@ -1255,11 +1264,20 @@ begin
     set
       discarded_quantity = coalesce(discarded_quantity, 0) + coalesce(quantity_remaining, 0),
       quantity_remaining = 0,
-      status = 'discarded',
+      status = 'cancelled'::public.distribution_status,
       inventory_status = 'discarded',
       safety_notes = coalesce(p_notes, safety_notes),
       updated_at = now()
-    where id = p_batch_id;
+    where id = p_distribution_record_id
+    returning * into v_rec;
+  elsif p_action = 'mark_expired' then
+    update public.distribution_records
+    set
+      inventory_status = 'expired',
+      safety_notes = coalesce(p_notes, safety_notes),
+      updated_at = now()
+    where id = p_distribution_record_id
+    returning * into v_rec;
   elsif p_action = 'quarantine' then
     update public.distribution_records
     set
@@ -1268,16 +1286,18 @@ begin
       inspection_status = 'quarantined',
       safety_notes = coalesce(p_notes, 'Moved to quarantine'),
       updated_at = now()
-    where id = p_batch_id;
+    where id = p_distribution_record_id
+    returning * into v_rec;
   elsif p_action = 'update_storage' then
     update public.distribution_records
-    set storage_location = p_value, updated_at = now()
-    where id = p_batch_id;
+    set storage_location = p_storage_location, updated_at = now()
+    where id = p_distribution_record_id
+    returning * into v_rec;
   else
     raise exception 'Unsupported inventory action: %', p_action;
   end if;
 
-  return true;
+  return to_jsonb(v_rec);
 end;
 $$;
 revoke all on function public.manage_inventory_batch(uuid, text, text, text) from public;
@@ -1388,20 +1408,20 @@ grant execute on function public.get_recommended_ngos_for_listing(uuid, double p
 
 -- 6i. Formal NGO Verification Submission & Admin Review RPCs
 drop function if exists public.submit_ngo_verification(text, text, text, text, text, text, text, text, text, text, text[]);
+drop function if exists public.submit_ngo_verification(text, text, text, text, text, text, text, text, text, text[]);
 create or replace function public.submit_ngo_verification(
-  p_organization_name    text,
-  p_registration_number  text,
-  p_registration_type    text,
-  p_official_email       text,
-  p_official_phone       text,
-  p_organization_address text,
-  p_city                 text,
-  p_representative_name  text,
-  p_representative_role  text default null,
-  p_representative_phone text default null,
-  p_document_paths       text[] default '{}'
+  p_organization_name   text,
+  p_registration_number text,
+  p_registration_type   text,
+  p_contact_person      text,
+  p_contact_phone       text default null,
+  p_address             text default '',
+  p_city                text default null,
+  p_state               text default null,
+  p_pincode             text default null,
+  p_document_paths      text[] default '{}'
 )
-returns jsonb
+returns uuid
 security definer
 set search_path = public
 language plpgsql as $$
@@ -1415,13 +1435,19 @@ begin
   -- Never set profiles.is_verified = true here; only authorized admins may verify.
   insert into public.ngo_verifications (
     ngo_id, organization_name, registration_number, registration_type,
-    official_email, official_phone, organization_address, city,
-    representative_name, representative_role, representative_phone,
+    contact_person, contact_phone, address, city, state, pincode,
     document_paths, status, submitted_at, updated_at
   ) values (
-    v_uid, trim(p_organization_name), trim(p_registration_number), coalesce(nullif(trim(p_registration_type), ''), 'Registered NGO'),
-    trim(p_official_email), trim(p_official_phone), trim(p_organization_address), trim(p_city),
-    trim(p_representative_name), nullif(trim(p_representative_role), ''), nullif(trim(p_representative_phone), ''),
+    v_uid,
+    trim(p_organization_name),
+    trim(p_registration_number),
+    coalesce(nullif(trim(p_registration_type), ''), 'NGO Darpan / 12A / 80G'),
+    trim(p_contact_person),
+    nullif(trim(p_contact_phone), ''),
+    trim(p_address),
+    nullif(trim(p_city), ''),
+    nullif(trim(p_state), ''),
+    nullif(trim(p_pincode), ''),
     coalesce(p_document_paths, '{}'),
     case when coalesce(array_length(p_document_paths, 1), 0) > 0 then 'under_review' else 'pending' end,
     now(), now()
@@ -1430,15 +1456,15 @@ begin
     organization_name = excluded.organization_name,
     registration_number = excluded.registration_number,
     registration_type = excluded.registration_type,
-    official_email = excluded.official_email,
-    official_phone = excluded.official_phone,
-    organization_address = excluded.organization_address,
+    contact_person = excluded.contact_person,
+    contact_phone = excluded.contact_phone,
+    address = excluded.address,
     city = excluded.city,
-    representative_name = excluded.representative_name,
-    representative_role = excluded.representative_role,
-    representative_phone = excluded.representative_phone,
+    state = excluded.state,
+    pincode = excluded.pincode,
     document_paths = excluded.document_paths,
     status = case when public.ngo_verifications.status = 'verified' then 'verified' else excluded.status end,
+    rejection_reason = null,
     updated_at = now()
   returning * into v_row;
 
@@ -1446,8 +1472,8 @@ begin
   set
     organization_name = trim(p_organization_name),
     registration_number = trim(p_registration_number),
-    address = trim(p_organization_address),
-    city = trim(p_city),
+    address = trim(p_address),
+    city = coalesce(nullif(trim(p_city), ''), city),
     verification_status = v_row.status,
     updated_at = now()
   where id = v_uid;
@@ -1467,17 +1493,19 @@ begin
     on conflict (user_id, event_key) where event_key is not null do nothing;
   end loop;
 
-  return to_jsonb(v_row);
+  return v_row.id;
 end;
 $$;
-revoke all on function public.submit_ngo_verification(text, text, text, text, text, text, text, text, text, text, text[]) from public;
-grant execute on function public.submit_ngo_verification(text, text, text, text, text, text, text, text, text, text, text[]) to authenticated;
+revoke all on function public.submit_ngo_verification(text, text, text, text, text, text, text, text, text, text[]) from public;
+grant execute on function public.submit_ngo_verification(text, text, text, text, text, text, text, text, text, text[]) to authenticated;
 
 drop function if exists public.admin_review_ngo_verification(uuid, text, text);
+drop function if exists public.admin_review_ngo_verification(uuid, text, text, text);
 create or replace function public.admin_review_ngo_verification(
-  p_ngo_id uuid,
-  p_status text,
-  p_notes  text default null
+  p_verification_id  uuid,
+  p_decision         text,
+  p_notes            text default null,
+  p_rejection_reason text default null
 )
 returns boolean
 security definer
@@ -1485,28 +1513,37 @@ set search_path = public
 language plpgsql as $$
 declare
   v_uid uuid := auth.uid();
+  v_rec public.ngo_verifications%rowtype;
 begin
   if coalesce(public.get_auth_user_role(), '') <> 'admin' then
     raise exception 'Unauthorized: only administrators may review NGO verifications';
   end if;
-  if p_status not in ('pending', 'under_review', 'verified', 'rejected') then
-    raise exception 'Invalid verification status: %', p_status;
+  if p_decision not in ('pending', 'under_review', 'verified', 'rejected') then
+    raise exception 'Invalid verification status: %', p_decision;
   end if;
 
+  select * into v_rec from public.ngo_verifications where id = p_verification_id for update;
+  if not found then
+    -- Fallback if called with ngo_id directly
+    select * into v_rec from public.ngo_verifications where ngo_id = p_verification_id for update;
+  end if;
+  if not found then raise exception 'NGO verification record not found'; end if;
+
   update public.ngo_verifications
-  set status = p_status,
-      reviewer_notes = p_notes,
-      reviewed_by = v_uid,
+  set status = p_decision,
+      reviewer_notes = coalesce(p_notes, reviewer_notes),
+      rejection_reason = case when p_decision = 'rejected' then coalesce(p_rejection_reason, p_notes) else null end,
+      reviewer_id = v_uid,
       reviewed_at = now(),
       updated_at = now()
-  where ngo_id = p_ngo_id;
+  where id = v_rec.id;
 
-  perform public.admin_verify_profile(p_ngo_id, p_status, p_notes);
+  perform public.admin_verify_profile(v_rec.ngo_id, p_decision, coalesce(p_rejection_reason, p_notes));
   return true;
 end;
 $$;
-revoke all on function public.admin_review_ngo_verification(uuid, text, text) from public;
-grant execute on function public.admin_review_ngo_verification(uuid, text, text) to authenticated;
+revoke all on function public.admin_review_ngo_verification(uuid, text, text, text) from public;
+grant execute on function public.admin_review_ngo_verification(uuid, text, text, text) to authenticated;
 
 -- 6j. Persistent Deduplicated Expiring Inventory Alerts
 drop function if exists public.check_expiring_inventory_alerts(uuid);
@@ -1637,8 +1674,8 @@ begin
   if v_food.id is not null then
     if v_stage = 'food_collected' then
       update public.food_listings
-      set status = 'in_transit'::public.food_status, updated_at = now()
-      where id = v_food.id and status::text in ('available', 'reserved', 'claimed');
+      set status = 'picked_up'::public.food_status, updated_at = now()
+      where id = v_food.id and status::text in ('available', 'reserved', 'partially_reserved', 'claimed');
     elsif v_stage = 'completed' then
       update public.food_listings
       set status = 'completed'::public.food_status, updated_at = now()
