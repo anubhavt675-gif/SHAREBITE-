@@ -90,7 +90,25 @@ export default function NotificationsPage() {
             <div key={n.id} className={`${nstyles.item} ${!n.isRead ? nstyles.unread : ''}`} onClick={() => markOne(n)}>
               <div className={nstyles.dot} style={{ background: n.isRead ? 'var(--color-border)' : 'var(--color-primary)' }} />
               <div className={nstyles.content}>
-                <h3 className={nstyles.title}>{n.title}</h3>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <h3 className={nstyles.title}>{n.title}</h3>
+                  {n.type && (
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        background: '#fff7ed',
+                        color: '#c2410c',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {String(n.type).replace(/_/g, ' ')}
+                    </span>
+                  )}
+                </div>
                 <p className={nstyles.body}>{n.body}</p>
                 <span className={nstyles.time}>{formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}</span>
               </div>

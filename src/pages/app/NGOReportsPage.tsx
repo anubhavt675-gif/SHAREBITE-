@@ -20,8 +20,11 @@ import {
   ESTIMATED_KG_PER_SERVING,
   estimateFoodWeightKg,
   type NGOFoodRequest,
+  type NGOVolunteer,
 } from '../../services/ngoOperations';
+import { NGOPortalApi } from '../../services/ngoPortalApi';
 import type { NgoClaim, DistributionRecord } from '../../services/claims';
+import type { InventoryBatch } from '../../types';
 import styles from './NGOPortalSubpages.module.css';
 
 type RangeKey = 'today' | '7d' | '30d' | 'month' | 'all' | 'custom';
@@ -74,6 +77,8 @@ export default function NGOReportsPage() {
   const [claims, setClaims] = useState<NgoClaim[]>([]);
   const [records, setRecords] = useState<DistributionRecord[]>([]);
   const [requests, setRequests] = useState<NGOFoodRequest[]>([]);
+  const [batches, setBatches] = useState<InventoryBatch[]>([]);
+  const [volunteers, setVolunteers] = useState<NGOVolunteer[]>([]);
 
   const [range, setRange] = useState<RangeKey>('30d');
   const [customStart, setCustomStart] = useState('');
@@ -84,10 +89,16 @@ export default function NGOReportsPage() {
     if (!silent) setLoading(true);
     else setRefreshing(true);
     try {
-      const bundle = await NGOOperationsService.getDashboardBundle(ngoId);
+      const [bundle, invBatches, volRes] = await Promise.all([
+        NGOOperationsService.getDashboardBundle(ngoId),
+        NGOPortalApi.getInventoryBatches(ngoId).catch(() => []),
+        NGOOperationsService.getVolunteers(ngoId).catch(() => ({ volunteers: [], tableMissing: false })),
+      ]);
       setClaims(bundle.claims);
       setRecords(bundle.distributionRecords);
       setRequests(bundle.foodRequests);
+      setBatches(invBatches);
+      setVolunteers(volRes.volunteers || []);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -98,7 +109,11 @@ export default function NGOReportsPage() {
     loadData(false);
     if (!ngoId) return;
     const sub = NGOOperationsService.subscribeToNgoPortal(ngoId, () => loadData(true));
-    return () => sub.unsubscribe();
+    const extSub = NGOPortalApi.subscribeToExtendedNgoTables(ngoId, () => loadData(true));
+    return () => {
+      sub.unsubscribe();
+      extSub.unsubscribe();
+    };
   }, [ngoId, loadData]);
 
   const bounds = useMemo(
@@ -177,10 +192,19 @@ export default function NGOReportsPage() {
       (r) => r.status === 'OPEN' || r.status === 'PARTIALLY_FULFILLED'
     ).length;
 
+    const expiredUnits = batches
+      .filter((b) => {
+        if (b.inventoryStatus !== 'expired' && b.inventoryStatus !== 'discarded') return false;
+        const ts = new Date(b.createdAt).getTime();
+        return ts >= bounds.start && ts <= bounds.end;
+      })
+      .reduce((sum, b) => sum + b.quantityRemaining + b.discardedQuantity, 0);
+
     return {
       totalReceived,
       totalDistributed,
       totalRejected,
+      expiredUnits,
       peopleFed,
       peopleFedEstimated,
       foodSavedKg,
@@ -192,7 +216,31 @@ export default function NGOReportsPage() {
       fulfilledRequests,
       activeRequests,
     };
-  }, [filteredClaims, filteredRecords, filteredRequests]);
+  }, [filteredClaims, filteredRecords, filteredRequests, batches, bounds]);
+
+  const donorSummary = useMemo(() => {
+    const map = new Map<string, { name: string; servings: number; claims: number }>();
+    for (const c of filteredClaims) {
+      const name = c.donorName || 'Verified Donor';
+      const key = c.donorId || name;
+      const cur = map.get(key) || { name, servings: 0, claims: 0 };
+      cur.servings += Number(c.servingsClaimed || 0);
+      cur.claims += 1;
+      map.set(key, cur);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.servings - a.servings)
+      .slice(0, 6);
+  }, [filteredClaims]);
+
+  const volunteerSummary = useMemo(
+    () =>
+      [...volunteers]
+        .filter((v) => v.isActive !== false)
+        .sort((a, b) => b.completedCollections - a.completedCollections)
+        .slice(0, 6),
+    [volunteers]
+  );
 
   // Real daily breakdown (last 7 active dates in filtered range)
   const dailyBreakdown = useMemo(() => {
@@ -406,16 +454,16 @@ export default function NGOReportsPage() {
               <div className={styles.kpiSub}>{metrics.activeRequests} open / partially fulfilled</div>
             </div>
             <div className={styles.kpiCard}>
-              <div className={styles.kpiLabel}><BarChart3 size={13} style={{ display: 'inline', marginRight: 4, color: '#f97316' }} />Total Distributed</div>
-              <div className={styles.kpiValue}>{metrics.totalDistributed}</div>
-              <div className={styles.kpiSub}>servings distributed to community</div>
+              <div className={styles.kpiLabel}><BarChart3 size={13} style={{ display: 'inline', marginRight: 4, color: '#f97316' }} />Meals Received / Distributed</div>
+              <div className={styles.kpiValue}>{metrics.totalReceived} / {metrics.totalDistributed}</div>
+              <div className={styles.kpiSub}>received vs distributed servings</div>
             </div>
             <div className={styles.kpiCard}>
-              <div className={styles.kpiLabel}><AlertTriangle size={13} style={{ display: 'inline', marginRight: 4, color: '#dc2626' }} />Rejected / Unsafe Qty</div>
-              <div className={styles.kpiValue} style={{ color: metrics.totalRejected > 0 ? '#dc2626' : '#192538' }}>
-                {metrics.totalRejected}
+              <div className={styles.kpiLabel}><AlertTriangle size={13} style={{ display: 'inline', marginRight: 4, color: '#dc2626' }} />Rejected &amp; Expired Qty</div>
+              <div className={styles.kpiValue} style={{ color: metrics.totalRejected + metrics.expiredUnits > 0 ? '#dc2626' : '#192538' }}>
+                {metrics.totalRejected} / {metrics.expiredUnits}
               </div>
-              <div className={styles.kpiSub}>Excluded from saved & fed metrics</div>
+              <div className={styles.kpiSub}>rejected vs expired/discarded</div>
             </div>
           </div>
 
@@ -498,6 +546,46 @@ export default function NGOReportsPage() {
                       />
                     </div>
                     <span className={styles.barVal}>{qty}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className={styles.chartsGrid} style={{ marginTop: 18 }}>
+            <div className={styles.chartCard}>
+              <h3 className={styles.chartTitle}>Top Donor Contributions</h3>
+              {donorSummary.length === 0 ? (
+                <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
+                  No donor rescues recorded in this period.
+                </p>
+              ) : (
+                donorSummary.map((d) => (
+                  <div key={d.name} className={styles.barRow}>
+                    <span className={styles.barLabel} title={d.name}>{d.name}</span>
+                    <span style={{ flex: 1, fontSize: 12, color: '#64748b' }}>
+                      {d.claims} collection{d.claims === 1 ? '' : 's'}
+                    </span>
+                    <span className={styles.barVal}>{d.servings}</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className={styles.chartCard}>
+              <h3 className={styles.chartTitle}>Volunteer Contributions</h3>
+              {volunteerSummary.length === 0 ? (
+                <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
+                  Add NGO volunteers in Volunteer Management to track mission contributions.
+                </p>
+              ) : (
+                volunteerSummary.map((v) => (
+                  <div key={v.id} className={styles.barRow}>
+                    <span className={styles.barLabel} title={v.fullName}>{v.fullName}</span>
+                    <span style={{ flex: 1, fontSize: 12, color: '#64748b' }}>
+                      {v.volunteerRole} · {v.isAvailable ? 'Available' : 'Assigned'}
+                    </span>
+                    <span className={styles.barVal}>{v.completedCollections}</span>
                   </div>
                 ))
               )}

@@ -22,6 +22,11 @@ export interface NgoClaim {
   riderAssignedAt?: string;
   collectedAt?: string;
   deliveredAt?: string;
+  assignedVolunteerId?: string;
+  assignedVolunteerName?: string;
+  pickupScheduledAt?: string;
+  arrivedAtNgoAt?: string;
+  qualityVerifiedAt?: string;
   createdAt: string;
   updatedAt: string;
   // Joined fields
@@ -291,6 +296,11 @@ function mapClaim(row: any): NgoClaim {
     riderAssignedAt: row.rider_assigned_at,
     collectedAt: row.collected_at,
     deliveredAt: row.delivered_at,
+    assignedVolunteerId: row.assigned_volunteer_id || undefined,
+    assignedVolunteerName: row.assigned_volunteer_name || undefined,
+    pickupScheduledAt: row.pickup_scheduled_at || undefined,
+    arrivedAtNgoAt: row.arrived_at_ngo_at || undefined,
+    qualityVerifiedAt: row.quality_verified_at || undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     foodTitle: row.food_title || row.title,

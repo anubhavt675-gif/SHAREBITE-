@@ -3,12 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import {
   Package, Truck, CheckCircle, X, MapPin, Clock,
   Users, Loader2, RefreshCw, ChevronDown, ChevronUp,
-  ShieldCheck, PieChart, MessageSquare, LocateFixed, Navigation
+  ShieldCheck, PieChart, MessageSquare, LocateFixed, Navigation,
+  QrCode, UserPlus
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ClaimsService, type NgoClaim, type DistributionRecord } from '../../services/claims';
 import { NGOService } from '../../services/ngo';
-import { NGOOperationsService } from '../../services/ngoOperations';
+import { NGOOperationsService, type NGOVolunteer } from '../../services/ngoOperations';
+import { NGOPortalApi } from '../../services/ngoPortalApi';
+import type { SafetyDecision } from '../../types';
+import HandoverQrModal from '../../components/ngo/HandoverQrModal';
 import { LocationService } from '../../services/location';
 import { ChatService } from '../../services/chat';
 import LiveTrackingMap from '../../components/map/LiveTrackingMap';
@@ -18,12 +22,16 @@ import styles from './NGOClaimsDashboard.module.css';
 const STATUS_LABELS: Record<string, string> = {
   pending: 'Pending',
   confirmed: 'Confirmed',
+  pickup_scheduled: 'Pickup Scheduled',
   awaiting_rider: 'Awaiting Rider',
   rider_assigned: 'Rider Assigned',
   pickup_in_progress: 'Pickup in Progress',
   food_collected: 'Food Collected',
   in_transit: 'In Transit',
+  received: 'Arrived at NGO',
+  quality_verified: 'Quality Verified',
   delivered: 'Delivered — Confirm Receipt',
+  completed: 'Completed',
   distribution_in_progress: 'Distributing',
   distributed: 'Fully Distributed',
   cancelled: 'Cancelled',
@@ -41,20 +49,45 @@ interface ReceiptModalProps {
 
 function ReceiptConfirmModal({ claim, userId, isDirectPickup, onClose, onSuccess }: ReceiptModalProps) {
   const [quantity, setQuantity] = useState(claim.servingsClaimed);
+  const [rejectedQuantity, setRejectedQuantity] = useState(0);
   const [conditionNotes, setConditionNotes] = useState('');
   const [safetyConcern, setSafetyConcern] = useState(false);
   const [safetyNotes, setSafetyNotes] = useState('');
+  const [packagingCondition, setPackagingCondition] = useState<'intact' | 'minor_wear' | 'damaged'>('intact');
+  const [prepVerified, setPrepVerified] = useState(true);
+  const [expiryVerified, setExpiryVerified] = useState(true);
+  const [storageTransportOk, setStorageTransportOk] = useState(true);
+  const [allergensChecked, setAllergensChecked] = useState(true);
+  const [visibleContamination, setVisibleContamination] = useState(false);
+  const [decision, setDecision] = useState<SafetyDecision>('approved');
+  const [storageLocation, setStorageLocation] = useState('Main NGO Receiving Chill Area');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const handleDecisionChange = (next: SafetyDecision) => {
+    setDecision(next);
+    if (next === 'rejected' || next === 'quarantined') {
+      setSafetyConcern(true);
+      if (next === 'rejected') setRejectedQuantity(quantity);
+    } else {
+      setSafetyConcern(false);
+      if (next === 'approved') setRejectedQuantity(0);
+    }
+  };
 
   const submit = async () => {
     if (!claim.deliveryTaskId && !claim.id) {
       setError('No claim or delivery reference found');
       return;
     }
+    if ((decision === 'rejected' || decision === 'quarantined') && !safetyNotes.trim() && !conditionNotes.trim()) {
+      setError('Please provide a reason when quarantining or rejecting food.');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
+      const hasSafetyIssue = safetyConcern || visibleContamination || decision === 'rejected' || decision === 'quarantined';
       if (isDirectPickup && userId) {
         await NGOOperationsService.completeDirectCollection({
           claimId: claim.id,
@@ -62,7 +95,7 @@ function ReceiptConfirmModal({ claim, userId, isDirectPickup, onClose, onSuccess
           ngoId: userId,
           quantityReceived: quantity,
           conditionNotes: conditionNotes || undefined,
-          safetyConcern,
+          safetyConcern: hasSafetyIssue,
           safetyNotes: safetyNotes || undefined,
         });
       } else {
@@ -70,11 +103,36 @@ function ReceiptConfirmModal({ claim, userId, isDirectPickup, onClose, onSuccess
           claim.deliveryTaskId,
           quantity,
           conditionNotes || undefined,
-          safetyConcern,
+          hasSafetyIssue,
           safetyNotes || undefined,
           claim.id
         );
       }
+
+      try {
+        await NGOPortalApi.submitFoodSafetyInspection({
+          claimId: claim.id,
+          taskId: claim.deliveryTaskId || null,
+          packagingCondition,
+          preparationTimeVerified: prepVerified,
+          expiryVerified,
+          storageTransportOk,
+          allergensChecked,
+          visibleContamination,
+          verifiedQuantity: quantity,
+          rejectedQuantity: decision === 'rejected' ? quantity : rejectedQuantity,
+          decision,
+          rejectionReason: safetyNotes || undefined,
+          inspectionNotes: conditionNotes || undefined,
+          storageLocation: storageLocation || undefined,
+        });
+      } catch (inspErr: any) {
+        const msg = String(inspErr?.message || '');
+        if (!/PGRST202|Could not find the function|42883/i.test(msg)) {
+          throw inspErr;
+        }
+      }
+
       onSuccess();
       onClose();
     } catch (e: any) {
@@ -86,15 +144,15 @@ function ReceiptConfirmModal({ claim, userId, isDirectPickup, onClose, onSuccess
 
   return (
     <div className={styles.receiptModal}>
-      <div className={styles.receiptModalCard}>
+      <div className={styles.receiptModalCard} style={{ maxWidth: 560, maxHeight: '90vh', overflowY: 'auto' }}>
         <button className={styles.modalClose} onClick={onClose}><X size={14} /></button>
         <h3 className={styles.modalTitle}>
-          {isDirectPickup ? 'Complete Direct Collection & Record Receipt' : 'Acknowledge Food Receipt'}
+          {isDirectPickup ? 'Complete Direct Collection & Safety Check' : 'Acknowledge Receipt & Food Safety Inspection'}
         </h3>
-        <p style={{ fontSize: 13, color: '#6b7280', marginBottom: 16 }}>
+        <p style={{ fontSize: 12.5, color: '#6b7280', marginBottom: 14 }}>
           {isDirectPickup
-            ? 'Record the food collected directly from the donor. Completing this direct collection moves the food to Received Food and closes the Donor–NGO chat.'
-            : 'Record the food actually received from the rider. The assigned rider remains responsible for finalizing delivery completion.'}
+            ? 'Verify food safety and record collected servings before admitting stock into FEFO Inventory.'
+            : 'Verify physical handover & inspect food safety. The rider handles final transit completion separately.'}
         </p>
 
         <div className={styles.formGrid}>
@@ -108,16 +166,104 @@ function ReceiptConfirmModal({ claim, userId, isDirectPickup, onClose, onSuccess
               onChange={e => setQuantity(parseFloat(e.target.value) || 0)}
             />
           </div>
+          <div className={styles.formField}>
+            <label className={styles.formLabel}>Safety Decision</label>
+            <select
+              className={styles.formInput}
+              value={decision}
+              onChange={(e) => handleDecisionChange(e.target.value as SafetyDecision)}
+              data-testid="safety-decision-select"
+            >
+              <option value="approved">Approve All for Distribution</option>
+              <option value="partially_approved">Partially Approve</option>
+              <option value="quarantined">Quarantine (Hold for Review)</option>
+              <option value="rejected">Reject Entire Batch (Unsafe)</option>
+            </select>
+          </div>
         </div>
 
-        <div className={styles.formField} style={{ marginBottom: 12 }}>
-          <label className={styles.formLabel}>Condition Notes (optional)</label>
+        {decision === 'partially_approved' && (
+          <div className={styles.formGrid}>
+            <div className={styles.formField}>
+              <label className={styles.formLabel}>Rejected / Discarded Portion</label>
+              <input
+                className={styles.formInput}
+                type="number"
+                min={0}
+                max={quantity}
+                value={rejectedQuantity}
+                onChange={e => setRejectedQuantity(parseFloat(e.target.value) || 0)}
+              />
+            </div>
+          </div>
+        )}
+
+        <div style={{ background: '#fffaf4', border: '1px solid #f1e4d3', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: '#9a3412', marginBottom: 8 }}>
+            Food Safety Inspection Checklist (Required)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+            <div className={styles.formField} style={{ marginBottom: 0 }}>
+              <label className={styles.formLabel}>Packaging Condition</label>
+              <select
+                className={styles.formInput}
+                value={packagingCondition}
+                onChange={(e) => setPackagingCondition(e.target.value as any)}
+              >
+                <option value="intact">Intact &amp; Sealed</option>
+                <option value="minor_wear">Minor External Wear</option>
+                <option value="damaged">Damaged / Unsealed</option>
+              </select>
+            </div>
+            <div className={styles.formField} style={{ marginBottom: 0 }}>
+              <label className={styles.formLabel}>Storage Location</label>
+              <input
+                className={styles.formInput}
+                value={storageLocation}
+                onChange={e => setStorageLocation(e.target.value)}
+                placeholder="e.g. Chiller Rack B"
+              />
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: 12, color: '#334155' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={prepVerified} onChange={e => setPrepVerified(e.target.checked)} />
+              Prep time verified
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={expiryVerified} onChange={e => setExpiryVerified(e.target.checked)} />
+              Within safe expiry window
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={storageTransportOk} onChange={e => setStorageTransportOk(e.target.checked)} />
+              Transport temp / storage OK
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={allergensChecked} onChange={e => setAllergensChecked(e.target.checked)} />
+              Allergens checked &amp; labeled
+            </label>
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#b91c1c', marginTop: 8, fontWeight: 700 }}>
+            <input
+              type="checkbox"
+              checked={visibleContamination}
+              onChange={e => {
+                setVisibleContamination(e.target.checked);
+                if (e.target.checked) handleDecisionChange('rejected');
+              }}
+            />
+            Visible spoilage / foreign contamination detected
+          </label>
+        </div>
+
+        <div className={styles.formField} style={{ marginBottom: 10 }}>
+          <label className={styles.formLabel}>Inspection / Condition Notes</label>
           <textarea
             className={styles.formInput}
             value={conditionNotes}
             onChange={e => setConditionNotes(e.target.value)}
             placeholder="Packaging condition, temperature, quality observations..."
-            rows={3}
+            rows={2}
           />
         </div>
 
@@ -127,25 +273,29 @@ function ReceiptConfirmModal({ claim, userId, isDirectPickup, onClose, onSuccess
             checked={safetyConcern}
             onChange={e => setSafetyConcern(e.target.checked)}
           />
-          <label htmlFor="safety" style={{ fontSize: 13, color: '#374151' }}>
-            Flag safety concern (food may not be safe to distribute)
+          <label htmlFor="safety" style={{ fontSize: 12.5, color: '#374151' }}>
+            Flag safety concern (blocks distribution until reviewed)
           </label>
         </div>
 
-        {safetyConcern && (
-          <div className={styles.safetyWarning} style={{ marginBottom: 12 }}>
-            <strong>⚠️ Safety Concern Flagged</strong>
-            Food flagged with a safety concern cannot be distributed until reviewed.
+        {(safetyConcern || decision === 'rejected' || decision === 'quarantined') && (
+          <div className={styles.safetyWarning} style={{ marginBottom: 10 }}>
+            <strong>⚠️ Safety Flag Active</strong>
+            Rejected or quarantined batches will NOT enter distributable inventory.
             <textarea
               className={styles.formInput}
               value={safetyNotes}
               onChange={e => setSafetyNotes(e.target.value)}
-              placeholder="Describe the safety concern..."
+              placeholder="Explain the safety concern or rejection reason..."
               rows={2}
-              style={{ marginTop: 8 }}
+              style={{ marginTop: 6 }}
             />
           </div>
         )}
+
+        <div style={{ fontSize: 11, color: '#64748b', background: '#f8fafc', padding: '7px 10px', borderRadius: 8, marginBottom: 10 }}>
+          Compliance note: Visual checks, QR codes, or automated hints never replace manual human inspection for food freshness and safety.
+        </div>
 
         {error && <div className={styles.errorMsg}>{error}</div>}
         <div className={styles.modalActions}>
@@ -295,10 +445,24 @@ function DistributionForm({ record, onSuccess }: DistributionFormProps) {
   );
 }
 
-function ClaimCard({ claim, userId, onRefresh }: { claim: NgoClaim; userId?: string; onRefresh: () => void }) {
+function ClaimCard({
+  claim,
+  userId,
+  volunteers,
+  onRefresh,
+}: {
+  claim: NgoClaim;
+  userId?: string;
+  volunteers: NGOVolunteer[];
+  onRefresh: () => void;
+}) {
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [selectedVolId, setSelectedVolId] = useState(claim.assignedVolunteerId || '');
+  const [assigningVol, setAssigningVol] = useState(false);
+  const [advancingStage, setAdvancingStage] = useState(false);
   const [distribution, setDistribution] = useState<DistributionRecord | null>(null);
   const [loadingDist, setLoadingDist] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -409,7 +573,7 @@ function ClaimCard({ claim, userId, onRefresh }: { claim: NgoClaim; userId?: str
     }
   };
 
-  const canCancel = ['pending', 'confirmed', 'awaiting_rider'].includes(claim.status);
+  const canCancel = ['pending', 'confirmed', 'awaiting_rider', 'pickup_scheduled'].includes(claim.status);
   const canNgoDirectPickup = isDirectPickup && claim.status === 'confirmed';
   const canConfirmCapacity =
     !isDirectPickup &&
@@ -419,7 +583,39 @@ function ClaimCard({ claim, userId, onRefresh }: { claim: NgoClaim; userId?: str
   const canConfirmReceipt =
     !claim.distributionRecordId &&
     (['delivered', 'food_collected', 'in_transit'].includes(claim.deliveryStatus || '') ||
-      (isDirectPickup && ['food_collected', 'confirmed'].includes(claim.status)));
+      (isDirectPickup && ['food_collected', 'confirmed', 'pickup_scheduled', 'received'].includes(claim.status)));
+  const canVerifyHandoverQr =
+    !claim.distributionRecordId &&
+    !['cancelled', 'expired', 'distributed', 'completed'].includes(claim.status);
+
+  const handleAssignVolunteer = async () => {
+    if (!selectedVolId) return;
+    setError('');
+    setAssigningVol(true);
+    try {
+      await NGOPortalApi.assignVolunteerToClaim(claim.id, selectedVolId);
+      onRefresh();
+    } catch (e: any) {
+      setError(e?.message || 'Unable to assign volunteer');
+    } finally {
+      setAssigningVol(false);
+    }
+  };
+
+  const handleAdvanceSelfPickup = async (
+    stage: 'pickup_scheduled' | 'food_collected' | 'received'
+  ) => {
+    setError('');
+    setAdvancingStage(true);
+    try {
+      await NGOPortalApi.advanceSelfPickupStage(claim.id, stage);
+      onRefresh();
+    } catch (e: any) {
+      setError(e?.message || 'Unable to advance self-pickup stage');
+    } finally {
+      setAdvancingStage(false);
+    }
+  };
   const deadline = claim.availableUntil
     ? formatDistanceToNow(new Date(claim.availableUntil), { addSuffix: true })
     : '';
@@ -433,6 +629,13 @@ function ClaimCard({ claim, userId, onRefresh }: { claim: NgoClaim; userId?: str
           isDirectPickup={isDirectPickup}
           onClose={() => setShowReceiptModal(false)}
           onSuccess={() => { onRefresh(); setShowReceiptModal(false); }}
+        />
+      )}
+      {showQrModal && (
+        <HandoverQrModal
+          claim={claim}
+          onClose={() => setShowQrModal(false)}
+          onVerified={() => { onRefresh(); setShowQrModal(false); }}
         />
       )}
 
@@ -583,6 +786,63 @@ function ClaimCard({ claim, userId, onRefresh }: { claim: NgoClaim; userId?: str
           </button>
         )}
 
+        {isDirectPickup && claim.status === 'pickup_scheduled' && (
+          <button
+            className={`${styles.btn} ${styles.btnPrimary}`}
+            onClick={() => handleAdvanceSelfPickup('food_collected')}
+            disabled={advancingStage}
+          >
+            <Package size={14} /> Mark Collected
+          </button>
+        )}
+
+        {isDirectPickup && claim.status === 'food_collected' && (
+          <button
+            className={`${styles.btn} ${styles.btnOutline}`}
+            onClick={() => handleAdvanceSelfPickup('received')}
+            disabled={advancingStage}
+          >
+            <CheckCircle size={14} /> Arrived at NGO
+          </button>
+        )}
+
+        {canVerifyHandoverQr && (
+          <button
+            className={`${styles.btn} ${styles.btnOutline}`}
+            onClick={() => setShowQrModal(true)}
+            data-testid="verify-handover-qr-btn"
+          >
+            <QrCode size={14} /> Verify QR / OTP
+          </button>
+        )}
+
+        {isDirectPickup && !claim.distributionRecordId && volunteers.length > 0 && (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <select
+              value={selectedVolId}
+              onChange={(e) => setSelectedVolId(e.target.value)}
+              style={{ border: '1px solid #e2d9cc', borderRadius: 8, padding: '5px 8px', fontSize: 12, background: '#fff' }}
+              data-testid="claim-volunteer-select"
+            >
+              <option value="">Assign Volunteer…</option>
+              {volunteers.filter((v) => v.isActive !== false).map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.fullName}{v.isAvailable ? ' (Free)' : ' (Busy)'}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnOutline}`}
+              disabled={!selectedVolId || assigningVol}
+              onClick={handleAssignVolunteer}
+              data-testid="claim-assign-volunteer-btn"
+            >
+              <UserPlus size={13} /> {assigningVol ? 'Assigning…' : 'Assign'}
+            </button>
+          </div>
+        )}
+
         {!['cancelled', 'expired', 'distributed'].includes(claim.status) && (
           <button className={`${styles.btn} ${styles.btnOutline}`} onClick={handleOpenChat}>
             <MessageSquare size={14} /> Chat
@@ -629,6 +889,7 @@ export default function NGOClaimsDashboard() {
   const userId = user?.id;
   const [tab, setTab] = useState<'active' | 'completed' | 'cancelled'>('active');
   const [claims, setClaims] = useState<NgoClaim[]>([]);
+  const [volunteers, setVolunteers] = useState<NGOVolunteer[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [isAvailable, setIsAvailable] = useState<boolean>(user?.isAvailable ?? true);
@@ -686,8 +947,12 @@ export default function NGOClaimsDashboard() {
     else setRefreshing(true);
 
     try {
-      const data = await ClaimsService.getMyClaims(userId);
+      const [data, volRes] = await Promise.all([
+        ClaimsService.getMyClaims(userId),
+        NGOOperationsService.getVolunteers(userId).catch(() => ({ volunteers: [], tableMissing: false })),
+      ]);
       setClaims(data);
+      setVolunteers(volRes.volunteers || []);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -787,7 +1052,7 @@ export default function NGOClaimsDashboard() {
         </div>
       ) : (
         displayClaims.map(claim => (
-          <ClaimCard key={claim.id} claim={claim} userId={userId} onRefresh={() => fetchClaims(true)} />
+          <ClaimCard key={claim.id} claim={claim} userId={userId} volunteers={volunteers} onRefresh={() => fetchClaims(true)} />
         ))
       )}
     </div>

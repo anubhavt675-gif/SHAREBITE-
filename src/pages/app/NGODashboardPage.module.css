@@ -797,3 +797,117 @@
     display: none;
   }
 }
+
+/* ─── Offline Notice, Extended 8-Metric Ops Strip & Loading Skeletons ─── */
+.offlineBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.opsStrip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.opsCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: 15px;
+  border: 1px solid #f1e4d3;
+  background: #ffffff;
+  text-decoration: none;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.opsCard:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(25, 37, 56, 0.06);
+}
+
+.opsIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #fff7ed;
+  color: #ea580c;
+}
+
+.opsIconWarn {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.opsIconGreen {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.opsIconBlue {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.opsVal {
+  font-size: 18px;
+  font-weight: 800;
+  color: #192538;
+  line-height: 1.15;
+}
+
+.opsLbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.skeletonWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.skeletonPulse {
+  background: linear-gradient(90deg, #f5ebe0 25%, #fff7ed 50%, #f5ebe0 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+  border-radius: 18px;
+}
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (max-width: 1120px) {
+  .opsStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .offlineBanner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .opsStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}

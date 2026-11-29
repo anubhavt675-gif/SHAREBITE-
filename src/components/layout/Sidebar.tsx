@@ -1,10 +1,10 @@
-import { useMemo, useState, useEffect } from 'react';
+import { Fragment, useMemo, useState, useEffect } from 'react';
 import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutGrid, Search, Utensils, MapPin, ClipboardList,
   BarChart2, User, Settings, ShieldCheck, ShieldAlert, X, Leaf,
   Truck, Plus, MessageSquare, Heart, Building2, Home, Wallet, LogOut, Bike,
-  Package, ShoppingBag, Bell, ArrowRight
+  Package, ShoppingBag, Bell, ArrowRight, Boxes, Share2, Navigation, Users
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { normalizeRole } from '../../services/auth';
@@ -21,6 +21,7 @@ interface NavItem {
   badge?: string;
   highlight?: boolean;
   matchPaths?: string[];
+  section?: string;
 }
 
 interface Props {
@@ -138,30 +139,63 @@ export default function Sidebar({ open, onClose }: Props) {
       case 'ngo':
         return [
           {
+            section: 'Main Menu',
             to: '/ngo-dashboard',
             icon: <Home size={18} />,
             label: 'Dashboard',
             matchPaths: ['/ngo-dashboard', '/ngo/dashboard'],
           },
           {
+            section: 'Main Menu',
+            to: '/ngo/available-food',
+            icon: <Utensils size={18} />,
+            label: 'Available Food',
+            matchPaths: ['/ngo/available-food'],
+          },
+          {
+            section: 'Main Menu',
             to: '/ngo/food-requests',
             icon: <Package size={18} />,
             label: 'Food Requests',
-            matchPaths: ['/ngo/food-requests', '/ngo/available-food'],
+            matchPaths: ['/ngo/food-requests'],
           },
           {
+            section: 'Main Menu',
             to: '/ngo/collections',
             icon: <Bike size={18} />,
             label: 'Active Collections',
             matchPaths: ['/ngo/collections', '/my-claims'],
           },
           {
+            section: 'Main Menu',
+            to: '/ngo/live-tracking',
+            icon: <Navigation size={18} />,
+            label: 'Live Tracking',
+            matchPaths: ['/ngo/live-tracking'],
+          },
+          {
+            section: 'Food Management',
             to: '/ngo/received-food',
             icon: <ShoppingBag size={18} />,
             label: 'Received Food',
             matchPaths: ['/ngo/received-food'],
           },
           {
+            section: 'Food Management',
+            to: '/ngo/inventory',
+            icon: <Boxes size={18} />,
+            label: 'Food Inventory',
+            matchPaths: ['/ngo/inventory'],
+          },
+          {
+            section: 'Food Management',
+            to: '/ngo/distribution',
+            icon: <Share2 size={18} />,
+            label: 'Food Distribution',
+            matchPaths: ['/ngo/distribution'],
+          },
+          {
+            section: 'Communication',
             to: '/chat',
             icon: <MessageSquare size={18} />,
             label: 'Messages',
@@ -169,19 +203,35 @@ export default function Sidebar({ open, onClose }: Props) {
             matchPaths: ['/chat'],
           },
           {
+            section: 'Communication',
             to: '/notifications',
             icon: <Bell size={18} />,
             label: 'Notifications',
             badge: notifBadge,
           },
           {
+            section: 'Organization',
+            to: '/ngo/volunteers',
+            icon: <Users size={18} />,
+            label: 'Volunteer Management',
+            matchPaths: ['/ngo/volunteers'],
+          },
+          {
+            section: 'Organization',
             to: '/ngo/reports',
             icon: <BarChart2 size={18} />,
-            label: 'Reports',
+            label: 'Impact Reports',
             matchPaths: ['/ngo/reports', '/impact-dashboard'],
           },
-          { to: '/profile', icon: <User size={18} />, label: 'Profile' },
-          { to: '/settings', icon: <Settings size={18} />, label: 'Settings' },
+          {
+            section: 'Organization',
+            to: '/ngo/verification',
+            icon: <ShieldCheck size={18} />,
+            label: 'NGO Verification',
+            matchPaths: ['/ngo/verification', '/verification'],
+          },
+          { section: 'Organization', to: '/profile', icon: <User size={18} />, label: 'Profile' },
+          { section: 'Organization', to: '/settings', icon: <Settings size={18} />, label: 'Settings' },
         ];
 
       case 'community':
@@ -289,39 +339,45 @@ export default function Sidebar({ open, onClose }: Props) {
         )}
 
         <nav className={styles.nav}>
-          {roleNavItems.map(item => {
+          {roleNavItems.map((item, idx) => {
             const customActive = item.matchPaths
               ? item.matchPaths.some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
               : undefined;
+            const prevSection = idx > 0 ? roleNavItems[idx - 1].section : undefined;
+            const showSectionHeader = Boolean(item.section && item.section !== prevSection);
 
             return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) => {
-                  const active = customActive ?? isActive;
-                  return `${styles.navItem} ${active ? styles.navItemActive : ''} ${item.highlight ? styles.navItemHighlight : ''}`;
-                }}
-                onClick={() => {
-                  if (window.innerWidth < 1024) onClose();
-                }}
-              >
+              <Fragment key={item.to}>
+                {showSectionHeader && (
+                  <div className={styles.navSectionLabel}>{item.section}</div>
+                )}
+                <NavLink
+                  to={item.to}
+                  className={({ isActive }) => {
+                    const active = customActive ?? isActive;
+                    return `${styles.navItem} ${active ? styles.navItemActive : ''} ${item.highlight ? styles.navItemHighlight : ''}`;
+                  }}
+                  onClick={() => {
+                    if (window.innerWidth < 1024) onClose();
+                  }}
+                >
                 <span className={styles.navIcon}>{item.icon}</span>
                 <span className={styles.navLabel}>{item.label}</span>
-                {item.badge && (
-                  <span style={{
-                    marginLeft: 'auto',
-                    background: '#ea580c',
-                    color: '#fff',
-                    fontSize: 10,
-                    fontWeight: 700,
-                    padding: '2px 7px',
-                    borderRadius: 10
-                  }}>
-                    {item.badge}
-                  </span>
-                )}
-              </NavLink>
+                  {item.badge && (
+                    <span style={{
+                      marginLeft: 'auto',
+                      background: '#ea580c',
+                      color: '#fff',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: '2px 7px',
+                      borderRadius: 10
+                    }}>
+                      {item.badge}
+                    </span>
+                  )}
+                </NavLink>
+              </Fragment>
             );
           })}
 

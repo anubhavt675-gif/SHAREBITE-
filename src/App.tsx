@@ -49,8 +49,12 @@ const RiderDeliveriesPage = lazyWithRetry(() => import('./pages/app/RiderDeliver
 const RiderEarningsPage = lazyWithRetry(() => import('./pages/app/RiderEarningsPage'));
 const NGOClaimsDashboard = lazyWithRetry(() => import('./pages/app/NGOClaimsDashboard'));
 const NGODashboardPage = lazyWithRetry(() => import('./pages/app/NGODashboardPage'));
+const NGOAvailableFoodPage = lazyWithRetry(() => import('./pages/app/NGOAvailableFoodPage'));
 const NGOFoodRequestsPage = lazyWithRetry(() => import('./pages/app/NGOFoodRequestsPage'));
+const NGOLiveTrackingPage = lazyWithRetry(() => import('./pages/app/NGOLiveTrackingPage'));
 const NGOReceivedFoodPage = lazyWithRetry(() => import('./pages/app/NGOReceivedFoodPage'));
+const NGOInventoryPage = lazyWithRetry(() => import('./pages/app/NGOInventoryPage'));
+const NGODistributionPage = lazyWithRetry(() => import('./pages/app/NGODistributionPage'));
 const NGOReportsPage = lazyWithRetry(() => import('./pages/app/NGOReportsPage'));
 const NGOVolunteersPage = lazyWithRetry(() => import('./pages/app/NGOVolunteersPage'));
 const DonorDonationsStatus = lazyWithRetry(() => import('./pages/app/DonorDonationsStatus'));
@@ -227,13 +231,17 @@ function AppRoutes() {
             {/* Role 3: NGO / Community Acceptor Experience */}
             <Route path="/ngo-dashboard" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGODashboardPage /></RoleRouteGuard>} />
             <Route path="/ngo/dashboard" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGODashboardPage /></RoleRouteGuard>} />
+            <Route path="/ngo/available-food" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOAvailableFoodPage /></RoleRouteGuard>} />
             <Route path="/ngo/food-requests" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOFoodRequestsPage /></RoleRouteGuard>} />
-            <Route path="/ngo/available-food" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOFoodRequestsPage /></RoleRouteGuard>} />
             <Route path="/ngo/collections" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOClaimsDashboard /></RoleRouteGuard>} />
+            <Route path="/ngo/live-tracking" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOLiveTrackingPage /></RoleRouteGuard>} />
             <Route path="/my-claims" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOClaimsDashboard /></RoleRouteGuard>} />
             <Route path="/ngo/received-food" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOReceivedFoodPage /></RoleRouteGuard>} />
+            <Route path="/ngo/inventory" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOInventoryPage /></RoleRouteGuard>} />
+            <Route path="/ngo/distribution" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGODistributionPage /></RoleRouteGuard>} />
             <Route path="/ngo/reports" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOReportsPage /></RoleRouteGuard>} />
             <Route path="/ngo/volunteers" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOVolunteersPage /></RoleRouteGuard>} />
+            <Route path="/ngo/verification" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><VerificationPage /></RoleRouteGuard>} />
 
             {/* Role 4: Beneficiary / Community Member Experience */}
             <Route path="/community-dashboard" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><BeneficiaryDashboardPage /></RoleRouteGuard>} />

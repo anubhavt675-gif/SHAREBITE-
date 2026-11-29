@@ -65,6 +65,12 @@ export type NotificationType =
   | 'delivery_completed'
   | 'ngo_receipt_confirmed'
   | 'new_donation'
+  | 'food_request_contribution'
+  | 'inventory_expiring'
+  | 'volunteer_assigned'
+  | 'ngo_verification_submitted'
+  | 'quality_verified'
+  | 'verification_update'
   | 'system';
 
 export type FoodCategory =
@@ -420,6 +426,159 @@ export interface IndiaNGO {
   updatedAt?: string;
   distanceKm?: number;
   osmId?: string;
+}
+
+export type NGOInventoryStatus =
+  | 'available'
+  | 'partially_distributed'
+  | 'fully_distributed'
+  | 'expiring_soon'
+  | 'expired'
+  | 'discarded'
+  | 'quarantined'
+  | 'rejected';
+
+export type SafetyDecision = 'approved' | 'partially_approved' | 'quarantined' | 'rejected';
+
+export interface InventoryBatch {
+  id: string;
+  batchCode: string;
+  foodListingId?: string;
+  claimId?: string;
+  deliveryTaskId?: string;
+  ngoId: string;
+  foodName: string;
+  foodCategory: string;
+  quantityReceived: number;
+  quantityDistributed: number;
+  quantityRemaining: number;
+  quantityRejected: number;
+  discardedQuantity: number;
+  quantityUnit: string;
+  expiryAt?: string;
+  storageLocation?: string;
+  inspectionStatus: SafetyDecision;
+  inventoryStatus: NGOInventoryStatus;
+  safetyConcern: boolean;
+  safetyNotes?: string;
+  conditionNotes?: string;
+  lastSafetyInspectionId?: string;
+  receiptConfirmedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FoodSafetyInspection {
+  id: string;
+  foodListingId?: string;
+  claimId?: string;
+  deliveryTaskId?: string;
+  distributionRecordId?: string;
+  ngoId: string;
+  inspectedBy: string;
+  packagingCondition: 'intact' | 'minor_wear' | 'damaged';
+  preparationTimeVerified: boolean;
+  expiryVerified: boolean;
+  storageTransportOk: boolean;
+  allergensChecked: boolean;
+  visibleContamination: boolean;
+  verifiedQuantity: number;
+  rejectedQuantity: number;
+  decision: SafetyDecision;
+  rejectionReason?: string;
+  inspectionNotes?: string;
+  inspectedAt: string;
+  createdAt: string;
+}
+
+export interface DeliveryVerification {
+  id: string;
+  deliveryTaskId?: string;
+  claimId?: string;
+  ngoId: string;
+  otpCode: string;
+  qrToken: string;
+  verificationMethod: 'otp' | 'qr_scan' | 'manual_token';
+  verifiedBy?: string;
+  verifiedAt?: string;
+  expiresAt: string;
+  attemptsCount: number;
+  maxAttempts: number;
+  isUsed: boolean;
+}
+
+export interface FoodDistributionEvent {
+  id: string;
+  distributionRecordId: string;
+  ngoId: string;
+  recordedBy?: string;
+  volunteerId?: string;
+  volunteerName?: string;
+  foodName?: string;
+  batchCode?: string;
+  quantityDistributed: number;
+  quantityUnit: string;
+  peopleServed: number;
+  distributionMethod: string;
+  distributionLocation?: string;
+  notes?: string;
+  distributedAt: string;
+}
+
+export interface FoodRequestContribution {
+  id: string;
+  foodRequestId: string;
+  donorId: string;
+  donorName?: string;
+  foodListingId?: string;
+  foodTitle?: string;
+  quantityContributed: number;
+  quantityUnit: string;
+  status: 'pledged' | 'in_progress' | 'confirmed' | 'cancelled';
+  notes?: string;
+  createdAt: string;
+}
+
+export interface NGOVerificationRecord {
+  id: string;
+  ngoId: string;
+  organizationName: string;
+  registrationNumber: string;
+  registrationType: string;
+  contactPerson: string;
+  contactPhone?: string;
+  address: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  documentPaths: string[];
+  status: 'pending' | 'under_review' | 'verified' | 'rejected';
+  reviewerId?: string;
+  reviewerNotes?: string;
+  rejectionReason?: string;
+  submittedAt: string;
+  reviewedAt?: string;
+}
+
+export interface NGOSuitabilityMatch {
+  score: number;
+  label: 'Best Match' | 'Good Fit' | 'Standard';
+  reasons: string[];
+}
+
+export interface NGOExtendedDashboardMetrics {
+  pendingRequestsCount: number;
+  completedCollectionsCount: number;
+  mealsReceived: number;
+  mealsDistributed: number;
+  availableInventoryUnits: number;
+  expiringSoonCount: number;
+  expiredUnits: number;
+  rejectedUnits: number;
+  activeVolunteersCount: number;
+  monthlyPeopleFed: number;
+  monthlyFoodSavedKg: number;
+  monthlyMealsDistributed: number;
 }
 
 

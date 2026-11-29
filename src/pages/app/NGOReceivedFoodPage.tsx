@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ShoppingBag,
   Search,
@@ -171,6 +172,14 @@ export default function NGOReceivedFoodPage() {
           <p className={styles.pageSub}>
             Verified food receipts, safety status, remaining inventory, and beneficiary distribution logs
           </p>
+        </div>
+        <div className={styles.headerActions}>
+          <Link to="/ngo/inventory" className={styles.outlineBtn}>
+            FEFO Inventory
+          </Link>
+          <Link to="/ngo/distribution" className={styles.primaryBtn}>
+            Distribution Ledger
+          </Link>
         </div>
       </div>
 

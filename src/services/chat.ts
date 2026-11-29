@@ -1060,6 +1060,60 @@ export class ChatService {
   }
 
   /**
+   * Broadcast & listen for ephemeral typing indicators inside an active conversation.
+   */
+  static subscribeToTypingIndicator(
+    conversationId: string,
+    currentUserId: string,
+    onTypingChange: (typingUserName: string | null) => void
+  ) {
+    if (!isValidUUID(conversationId) || !isValidUUID(currentUserId)) {
+      return {
+        sendTyping: (_name: string) => {},
+        unsubscribe: () => {},
+      };
+    }
+
+    let clearTimer: any = null;
+    const channel = supabase.channel(`typing:${conversationId}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    channel
+      .on('broadcast', { event: 'typing' }, ({ payload }) => {
+        if (!payload || payload.userId === currentUserId) return;
+        clearTimeout(clearTimer);
+        if (payload.isTyping) {
+          onTypingChange(payload.userName || 'Partner');
+          clearTimer = setTimeout(() => onTypingChange(null), 2800);
+        } else {
+          onTypingChange(null);
+        }
+      })
+      .subscribe();
+
+    let lastSent = 0;
+    return {
+      sendTyping: (userName: string, isTyping = true) => {
+        const now = Date.now();
+        if (isTyping && now - lastSent < 1200) return;
+        lastSent = now;
+        channel
+          .send({
+            type: 'broadcast',
+            event: 'typing',
+            payload: { userId: currentUserId, userName, isTyping },
+          })
+          .catch(() => {});
+      },
+      unsubscribe: () => {
+        clearTimeout(clearTimer);
+        supabase.removeChannel(channel);
+      },
+    };
+  }
+
+  /**
    * Subscribe to conversation list, unread badges, and delivery status changes in real time.
    */
   static subscribeToUserConversations(userId: string, onRefresh: () => void) {

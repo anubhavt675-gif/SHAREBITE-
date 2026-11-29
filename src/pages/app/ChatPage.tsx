@@ -82,10 +82,12 @@ export default function ChatPage() {
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
+  const [typingPartner, setTypingPartner] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const sendingRef = useRef(false);
   const shouldAutoScrollRef = useRef(true);
+  const typingCtrlRef = useRef<{ sendTyping: (name: string, isTyping?: boolean) => void } | null>(null);
 
   const loadConversations = useCallback(async (silent = false) => {
     if (!userId) return;
@@ -223,9 +225,17 @@ export default function ChatPage() {
       }
     );
 
+    const typingSub = ChatService.subscribeToTypingIndicator(activeConvId, userId, (name) => {
+      if (active) setTypingPartner(name);
+    });
+    typingCtrlRef.current = typingSub;
+
     return () => {
       active = false;
+      typingCtrlRef.current = null;
+      setTypingPartner(null);
       sub.unsubscribe();
+      typingSub.unsubscribe();
     };
   }, [activeConvId, activeTaskId, userId]);
 
@@ -705,6 +715,21 @@ export default function ChatPage() {
                     ))}
                   </div>
 
+                  {typingPartner && (
+                    <div
+                      style={{
+                        padding: '4px 14px',
+                        fontSize: 12,
+                        fontStyle: 'italic',
+                        color: '#ea580c',
+                        fontWeight: 600,
+                      }}
+                      data-testid="chat-typing-indicator"
+                    >
+                      {typingPartner} is typing...
+                    </div>
+                  )}
+
                   {/* Input Form */}
                   <form className={styles.inputForm} onSubmit={handleSend}>
                     <input
@@ -714,7 +739,10 @@ export default function ChatPage() {
                       value={inputText}
                       maxLength={MAX_CHAT_MESSAGE_LENGTH}
                       disabled={sending || isOffline}
-                      onChange={(e) => setInputText(e.target.value)}
+                      onChange={(e) => {
+                        setInputText(e.target.value);
+                        typingCtrlRef.current?.sendTyping(user?.organizationName || user?.name || 'Partner', true);
+                      }}
                     />
                     {inputText.length > MAX_CHAT_MESSAGE_LENGTH - 200 && (
                       <span className={styles.charCounter}>

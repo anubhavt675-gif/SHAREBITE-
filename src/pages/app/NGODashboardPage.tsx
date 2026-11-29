@@ -11,13 +11,17 @@ import {
   CheckCircle2,
   Zap,
   BarChart2,
-  Loader2,
   Maximize2,
   X,
   Phone,
   MessageSquare,
   AlertCircle,
   RefreshCw,
+  Boxes,
+  AlertTriangle,
+  ClipboardList,
+  Share2,
+  Utensils,
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
@@ -26,6 +30,8 @@ import {
   type NGODashboardStats,
   type NGOActivityItem,
 } from '../../services/ngoOperations';
+import { NGOPortalApi } from '../../services/ngoPortalApi';
+import type { NGOExtendedDashboardMetrics } from '../../types';
 import { type NgoClaim } from '../../services/claims';
 import { ChatService } from '../../services/chat';
 import LiveTrackingMap from '../../components/map/LiveTrackingMap';
@@ -76,6 +82,20 @@ export default function NGODashboardPage() {
     foodSavedKg: 0,
     foodSavedIsEstimated: false,
   });
+  const [extStats, setExtStats] = useState<NGOExtendedDashboardMetrics>({
+    pendingRequestsCount: 0,
+    completedCollectionsCount: 0,
+    mealsReceived: 0,
+    mealsDistributed: 0,
+    availableInventoryUnits: 0,
+    expiringSoonCount: 0,
+    expiredUnits: 0,
+    rejectedUnits: 0,
+    activeVolunteersCount: 0,
+    monthlyPeopleFed: 0,
+    monthlyFoodSavedKg: 0,
+    monthlyMealsDistributed: 0,
+  });
   const [activeCollections, setActiveCollections] = useState<NgoClaim[]>([]);
   const [recentActivity, setRecentActivity] = useState<NGOActivityItem[]>([]);
   const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
@@ -89,8 +109,12 @@ export default function NGODashboardPage() {
       if (!silent) setLoading(true);
       setError(null);
       try {
-        const bundle = await NGOOperationsService.getDashboardBundle(userId);
+        const [bundle, extended] = await Promise.all([
+          NGOOperationsService.getDashboardBundle(userId),
+          NGOPortalApi.getExtendedDashboardMetrics(userId),
+        ]);
         setStats(bundle.stats);
+        setExtStats(extended);
         setActiveCollections(bundle.activeCollections);
         setRecentActivity(bundle.recentActivity);
         setSelectedClaimId((prev) => {
@@ -118,8 +142,12 @@ export default function NGODashboardPage() {
     const sub = NGOOperationsService.subscribeToNgoPortal(userId, () => {
       loadDataRef.current(true);
     });
+    const extSub = NGOPortalApi.subscribeToExtendedNgoTables(userId, () => {
+      loadDataRef.current(true);
+    });
     return () => {
       sub.unsubscribe();
+      extSub.unsubscribe();
     };
   }, [userId]);
 
@@ -150,14 +178,28 @@ export default function NGODashboardPage() {
 
   if (loading) {
     return (
-      <div className={styles.loadingWrap}>
-        <Loader2 size={32} className="animate-spin" style={{ color: '#EA580C' }} />
-        <p>Loading your NGO command center...</p>
+      <div className={styles.skeletonWrap} aria-label="Loading NGO command center">
+        <div className={styles.skeletonPulse} style={{ height: 120 }} />
+        <div className={styles.statsGrid}>
+          {[0, 1, 2, 3].map((k) => (
+            <div key={k} className={styles.skeletonPulse} style={{ height: 92 }} />
+          ))}
+        </div>
+        <div className={styles.opsStrip}>
+          {[0, 1, 2, 3].map((k) => (
+            <div key={k} className={styles.skeletonPulse} style={{ height: 68 }} />
+          ))}
+        </div>
+        <div className={styles.midGrid}>
+          <div className={styles.skeletonPulse} style={{ height: 280 }} />
+          <div className={styles.skeletonPulse} style={{ height: 280 }} />
+        </div>
       </div>
     );
   }
 
   const orgName = user?.organizationName || user?.name || 'NGO Partner';
+  const isNgoOffline = user?.isAvailable === false;
 
   return (
     <div className={styles.page}>
@@ -168,6 +210,17 @@ export default function NGODashboardPage() {
           <button type="button" onClick={() => loadData(false)} className={styles.retryBtn}>
             <RefreshCw size={13} /> Retry
           </button>
+        </div>
+      )}
+
+      {isNgoOffline && (
+        <div className={styles.offlineBanner} data-testid="ngo-offline-banner">
+          <span>
+            Your organization availability is currently <strong>Offline</strong>. New food claims are paused until you switch Online using the header toggle, while existing analytics &amp; history remain visible.
+          </span>
+          <Link to="/ngo/inventory" style={{ color: '#9a3412', textDecoration: 'underline', whiteSpace: 'nowrap' }}>
+            View Inventory →
+          </Link>
         </div>
       )}
 
@@ -192,7 +245,7 @@ export default function NGODashboardPage() {
 
       {/* ─── 4 Real KPI Statistic Cards ─── */}
       <section className={styles.statsGrid}>
-        <Link to="/ngo/food-requests" className={`${styles.statCard} ${styles.statCardPeach}`}>
+        <Link to="/ngo/available-food" className={`${styles.statCard} ${styles.statCardPeach}`}>
           <div className={`${styles.statIconCircle} ${styles.iconCoral}`}>
             <Package size={22} />
           </div>
@@ -239,6 +292,73 @@ export default function NGODashboardPage() {
             <div className={styles.statMetaMuted}>
               From Waste{stats.foodSavedIsEstimated ? ' (est.)' : ''}
             </div>
+          </div>
+        </Link>
+      </section>
+
+      {/* ─── 8 Real-Time Operational KPIs (All 12 Live Portal Metrics Covered) ─── */}
+      <section className={styles.opsStrip} aria-label="Real-time operational metrics">
+        <Link to="/ngo/food-requests" className={styles.opsCard}>
+          <div className={styles.opsIcon}><ClipboardList size={18} /></div>
+          <div>
+            <div className={styles.opsVal} data-testid="ngo-kpi-pending-requests">{extStats.pendingRequestsCount}</div>
+            <div className={styles.opsLbl}>Pending Food Requests</div>
+          </div>
+        </Link>
+
+        <Link to="/ngo/collections" className={styles.opsCard}>
+          <div className={`${styles.opsIcon} ${styles.opsIconGreen}`}><CheckCircle2 size={18} /></div>
+          <div>
+            <div className={styles.opsVal} data-testid="ngo-kpi-completed-collections">{extStats.completedCollectionsCount}</div>
+            <div className={styles.opsLbl}>Completed Collections</div>
+          </div>
+        </Link>
+
+        <Link to="/ngo/received-food" className={styles.opsCard}>
+          <div className={`${styles.opsIcon} ${styles.opsIconBlue}`}><Utensils size={18} /></div>
+          <div>
+            <div className={styles.opsVal} data-testid="ngo-kpi-meals-received">{extStats.mealsReceived}</div>
+            <div className={styles.opsLbl}>Meals Received</div>
+          </div>
+        </Link>
+
+        <Link to="/ngo/distribution" className={styles.opsCard}>
+          <div className={`${styles.opsIcon} ${styles.opsIconGreen}`}><Share2 size={18} /></div>
+          <div>
+            <div className={styles.opsVal} data-testid="ngo-kpi-meals-distributed">{extStats.mealsDistributed}</div>
+            <div className={styles.opsLbl}>Meals Distributed</div>
+          </div>
+        </Link>
+
+        <Link to="/ngo/inventory" className={styles.opsCard}>
+          <div className={styles.opsIcon}><Boxes size={18} /></div>
+          <div>
+            <div className={styles.opsVal} data-testid="ngo-kpi-inventory">{extStats.availableInventoryUnits}</div>
+            <div className={styles.opsLbl}>Available Inventory</div>
+          </div>
+        </Link>
+
+        <Link to="/ngo/inventory?filter=expiring_soon" className={styles.opsCard}>
+          <div className={`${styles.opsIcon} ${styles.opsIconWarn}`}><AlertTriangle size={18} /></div>
+          <div>
+            <div className={styles.opsVal} data-testid="ngo-kpi-expiring">{extStats.expiringSoonCount}</div>
+            <div className={styles.opsLbl}>Expiring Soon (&lt;6h)</div>
+          </div>
+        </Link>
+
+        <Link to="/ngo/volunteers" className={styles.opsCard}>
+          <div className={`${styles.opsIcon} ${styles.opsIconBlue}`}><Users size={18} /></div>
+          <div>
+            <div className={styles.opsVal} data-testid="ngo-kpi-volunteers">{extStats.activeVolunteersCount}</div>
+            <div className={styles.opsLbl}>Active Volunteers</div>
+          </div>
+        </Link>
+
+        <Link to="/ngo/reports" className={styles.opsCard}>
+          <div className={`${styles.opsIcon} ${styles.opsIconGreen}`}><BarChart2 size={18} /></div>
+          <div>
+            <div className={styles.opsVal} data-testid="ngo-kpi-monthly-impact">{extStats.monthlyFoodSavedKg} kg</div>
+            <div className={styles.opsLbl}>Monthly Impact ({extStats.monthlyPeopleFed} fed)</div>
           </div>
         </Link>
       </section>

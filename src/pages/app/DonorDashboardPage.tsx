@@ -727,7 +727,11 @@ export default function DonorDashboardPage(_props: DonorDashboardProps) {
                     <span style={{ fontSize: 12, fontWeight: 700, color: req.urgency === 'urgent' || req.urgency === 'high' ? '#dc2626' : '#ea580c', textTransform: 'uppercase' }}>
                       {req.urgency} priority
                     </span>
-                    <Link to="/donations/new" className={styles.viewDetailsLink}>
+                    <Link
+                      to={`/donations/new?requestId=${req.id}&title=${encodeURIComponent(req.title)}&reqQty=${Math.max(1, req.requiredQuantity - req.fulfilledQuantity)}`}
+                      className={styles.viewDetailsLink}
+                      data-testid={`fulfill-request-link-${req.id}`}
+                    >
                       Fulfill Request <ArrowRight size={13} />
                     </Link>
                   </div>

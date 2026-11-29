@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Upload, ChevronLeft, ChevronRight, Check, ShieldCheck,
   AlertCircle, MapPin, Loader2, CheckCircle2, LocateFixed
@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthContext';
 import { DonationService } from '../../services/donations';
 import { LocationService } from '../../services/location';
 import { NGOService } from '../../services/ngo';
+import { NGOPortalApi } from '../../services/ngoPortalApi';
 import type { CreateFoodListingForm, FoodType } from '../../types';
 import styles from './CreateDonationPage.module.css';
 import 'leaflet/dist/leaflet.css';
@@ -115,6 +116,10 @@ export default function CreateDonationPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
+  const [searchParams] = useSearchParams();
+  const targetRequestId = searchParams.get('requestId') || '';
+  const targetRequestTitle = searchParams.get('title') || '';
+  const targetRequestQty = Number(searchParams.get('reqQty') || 0);
   const isEdit = Boolean(id);
 
   const [step, setStep] = useState(0);
@@ -620,7 +625,19 @@ export default function CreateDonationPage() {
         await DonationService.updateListing(id, form);
         navigate('/donor-donations');
       } else {
-        await DonationService.createListing(user.id, form);
+        const created = await DonationService.createListing(user.id, form);
+        if (targetRequestId && created?.id) {
+          try {
+            await NGOPortalApi.contributeToFoodRequest(
+              targetRequestId,
+              created.id,
+              form.servings,
+              `Donation "${form.title}" published to fulfill request`
+            );
+          } catch (contribErr) {
+            console.warn('Could not link donation to request:', contribErr);
+          }
+        }
         navigate('/donor-donations');
       }
     } catch (err: any) {
@@ -659,6 +676,25 @@ export default function CreateDonationPage() {
             : 'List surplus meals quickly to connect with verified NGOs and volunteer riders'}
         </p>
       </div>
+
+      {!isEdit && targetRequestId && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '12px 16px',
+            borderRadius: 14,
+            background: '#fff7ed',
+            border: '1px solid #fdba74',
+            color: '#9a3412',
+            fontSize: 13.5,
+            fontWeight: 600,
+          }}
+          data-testid="fulfilling-request-banner"
+        >
+          Fulfilling NGO Food Request: <strong>{targetRequestTitle || 'Community Meal Request'}</strong>
+          {targetRequestQty > 0 ? ` (${targetRequestQty} remaining needed)` : ''} — publishing this donation automatically logs your contribution.
+        </div>
+      )}
 
       {/* Step Indicator */}
       <div className={styles.steps}>

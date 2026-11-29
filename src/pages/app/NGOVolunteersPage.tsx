@@ -18,6 +18,7 @@ import {
   NGOOperationsService,
   type NGOVolunteer,
 } from '../../services/ngoOperations';
+import { NGOPortalApi } from '../../services/ngoPortalApi';
 import type { NgoClaim } from '../../services/claims';
 import styles from './NGOPortalSubpages.module.css';
 
@@ -48,19 +49,22 @@ export default function NGOVolunteersPage() {
   const [phone, setPhone] = useState('');
   const [volunteerRole, setVolunteerRole] = useState<NGOVolunteer['volunteerRole']>('collector');
   const [notes, setNotes] = useState('');
+  const [assignments, setAssignments] = useState<any[]>([]);
 
   const loadData = useCallback(async (silent = false) => {
     if (!ngoId) return;
     if (!silent) setLoading(true);
     else setRefreshing(true);
     try {
-      const [volRes, bundle] = await Promise.all([
+      const [volRes, bundle, assignRes] = await Promise.all([
         NGOOperationsService.getVolunteers(ngoId),
         NGOOperationsService.getDashboardBundle(ngoId),
+        NGOPortalApi.getVolunteerAssignments(ngoId),
       ]);
       setVolunteers(volRes.volunteers);
       setTableMissing(volRes.tableMissing);
       setActiveCollections(bundle.activeCollections);
+      setAssignments(assignRes);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e?.message || 'Failed to load volunteers.' });
     } finally {
@@ -71,7 +75,10 @@ export default function NGOVolunteersPage() {
 
   useEffect(() => {
     loadData(false);
-  }, [loadData]);
+    if (!ngoId) return;
+    const sub = NGOPortalApi.subscribeToExtendedNgoTables(ngoId, () => loadData(true));
+    return () => sub.unsubscribe();
+  }, [ngoId, loadData]);
 
   const handleAddVolunteer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -454,6 +461,40 @@ export default function NGOVolunteersPage() {
             </div>
           ))}
         </div>
+      )}
+
+      {assignments.length > 0 && (
+        <section className={styles.formCard} style={{ marginTop: 18 }}>
+          <h3 style={{ margin: '0 0 12px', fontSize: 16, color: '#192538', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ClipboardList size={17} color="#ea580c" /> Recent &amp; Completed Volunteer Assignments ({assignments.length})
+          </h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {assignments.slice(0, 10).map((a) => (
+              <div
+                key={a.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '9px 12px',
+                  borderRadius: 10,
+                  border: '1px solid #f1e4d3',
+                  background: '#fffcf9',
+                  fontSize: 13,
+                }}
+              >
+                <div>
+                  <strong>{a.volunteer?.full_name || 'Volunteer'}</strong> · {a.task_title || a.task_type}
+                  {a.notes ? <div style={{ fontSize: 11.5, color: '#64748b' }}>{a.notes}</div> : null}
+                </div>
+                <span className={`${styles.pill} ${a.status === 'completed' ? styles.pillGreen : styles.pillBlue}`}>
+                  {a.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

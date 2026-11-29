@@ -24,7 +24,8 @@ import {
   NGOOperationsService,
   type NGOFoodRequest,
 } from '../../services/ngoOperations';
-import type { FoodListing } from '../../types';
+import { NGOPortalApi } from '../../services/ngoPortalApi';
+import type { FoodListing, FoodRequestContribution } from '../../types';
 import styles from './NGOPortalSubpages.module.css';
 
 export default function NGOFoodRequestsPage() {
@@ -42,6 +43,9 @@ export default function NGOFoodRequestsPage() {
 
   const [listings, setListings] = useState<FoodListing[]>([]);
   const [requests, setRequests] = useState<NGOFoodRequest[]>([]);
+  const [expandedContribId, setExpandedContribId] = useState<string | null>(null);
+  const [contribsByReq, setContribsByReq] = useState<Record<string, FoodRequestContribution[]>>({});
+  const [loadingContribs, setLoadingContribs] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -189,6 +193,21 @@ export default function NGOFoodRequestsPage() {
     }
   };
 
+  const toggleContributions = async (reqId: string) => {
+    if (expandedContribId === reqId) {
+      setExpandedContribId(null);
+      return;
+    }
+    setExpandedContribId(reqId);
+    setLoadingContribs(reqId);
+    try {
+      const list = await NGOPortalApi.getRequestContributions(reqId);
+      setContribsByReq((prev) => ({ ...prev, [reqId]: list }));
+    } finally {
+      setLoadingContribs(null);
+    }
+  };
+
   const resetForm = () => {
     setEditingRequestId(null);
     setTitle('');
@@ -215,15 +234,43 @@ export default function NGOFoodRequestsPage() {
     setBanner(null);
     try {
       if (editingRequestId) {
-        await NGOOperationsService.updateFoodRequest(editingRequestId, userId, {
-          title,
-          foodType,
-          peopleCount,
-          requiredQuantity,
-          neededBy: neededBy ? new Date(neededBy).toISOString() : undefined,
-          urgency,
-          instructions,
-        });
+        const current = requests.find((r) => r.id === editingRequestId);
+        if (current && requiredQuantity < current.fulfilledQuantity) {
+          throw new Error(
+            `Cannot lower required quantity (${requiredQuantity}) below already confirmed contributions (${current.fulfilledQuantity}).`
+          );
+        }
+        try {
+          await NGOPortalApi.updateFoodRequestSafe(editingRequestId, {
+            title,
+            foodType,
+            dietaryPreference,
+            peopleCount,
+            requiredQuantity,
+            quantityUnit,
+            neededBy: neededBy ? new Date(neededBy).toISOString() : undefined,
+            urgency,
+            collectionPreference,
+            address,
+            storageRequirements,
+            instructions,
+          });
+        } catch (rpcErr: any) {
+          const msg = String(rpcErr?.message || '');
+          if (/PGRST202|Could not find the function|42883/i.test(msg)) {
+            await NGOOperationsService.updateFoodRequest(editingRequestId, userId, {
+              title,
+              foodType,
+              peopleCount,
+              requiredQuantity,
+              neededBy: neededBy ? new Date(neededBy).toISOString() : undefined,
+              urgency,
+              instructions,
+            });
+          } else {
+            throw rpcErr;
+          }
+        }
         setBanner({ kind: 'ok', text: '✓ Food request updated successfully.' });
       } else {
         await NGOOperationsService.createFoodRequest(userId, {
@@ -273,9 +320,22 @@ export default function NGOFoodRequestsPage() {
   };
 
   const handleCancelRequest = async (req: NGOFoodRequest) => {
+    if (req.status === 'FULFILLED') {
+      setBanner({ kind: 'err', text: 'Fulfilled food requests cannot be cancelled.' });
+      return;
+    }
     if (!userId || !window.confirm(`Cancel food request "${req.title}"?`)) return;
     try {
-      await NGOOperationsService.updateFoodRequest(req.id, userId, { status: 'CANCELLED' });
+      try {
+        await NGOPortalApi.updateFoodRequestSafe(req.id, { status: 'CANCELLED' });
+      } catch (rpcErr: any) {
+        const msg = String(rpcErr?.message || '');
+        if (/PGRST202|Could not find the function|42883/i.test(msg)) {
+          await NGOOperationsService.updateFoodRequest(req.id, userId, { status: 'CANCELLED' });
+        } else {
+          throw rpcErr;
+        }
+      }
       setBanner({ kind: 'ok', text: `Request "${req.title}" cancelled.` });
       await fetchData(true);
     } catch (err: any) {
@@ -773,22 +833,70 @@ export default function NGOFoodRequestsPage() {
                         </div>
                       )}
 
-                      {(req.status === 'OPEN' || req.status === 'PARTIALLY_FULFILLED') && (
-                        <div className={styles.cardActions}>
-                          <button
-                            type="button"
-                            className={styles.outlineBtn}
-                            onClick={() => handleStartEdit(req)}
-                          >
-                            <Edit3 size={13} /> Edit
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.dangerBtn}
-                            onClick={() => handleCancelRequest(req)}
-                          >
-                            <Trash2 size={13} /> Cancel Request
-                          </button>
+                      <div className={styles.cardActions}>
+                        <button
+                          type="button"
+                          className={styles.outlineBtn}
+                          onClick={() => toggleContributions(req.id)}
+                          data-testid={`view-contributions-btn-${req.id}`}
+                        >
+                          <Eye size={13} />{' '}
+                          {expandedContribId === req.id ? 'Hide Donors' : 'View Donor Contributions'}
+                        </button>
+                        {(req.status === 'OPEN' || req.status === 'PARTIALLY_FULFILLED') && (
+                          <>
+                            <button
+                              type="button"
+                              className={styles.outlineBtn}
+                              onClick={() => handleStartEdit(req)}
+                            >
+                              <Edit3 size={13} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.dangerBtn}
+                              onClick={() => handleCancelRequest(req)}
+                            >
+                              <Trash2 size={13} /> Cancel Request
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {expandedContribId === req.id && (
+                        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed #e2d9cc', fontSize: 12.5 }}>
+                          {loadingContribs === req.id ? (
+                            <span style={{ color: '#64748b' }}>Loading donor contributions...</span>
+                          ) : (contribsByReq[req.id] || []).length === 0 ? (
+                            <span style={{ color: '#64748b' }}>
+                              No donor contributions logged yet. Nearby donors can fulfill this request from their dashboard.
+                            </span>
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <strong style={{ color: '#192538' }}>Donor Contributions:</strong>
+                              {(contribsByReq[req.id] || []).map((c) => (
+                                <div
+                                  key={c.id}
+                                  style={{
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    padding: '6px 10px',
+                                    background: '#fffaf4',
+                                    borderRadius: 8,
+                                    border: '1px solid #f1e4d3',
+                                  }}
+                                >
+                                  <span>
+                                    <strong>{c.donorName || 'Donor'}</strong>
+                                    {c.foodTitle ? ` · ${c.foodTitle}` : ''}
+                                  </span>
+                                  <span style={{ color: '#15803d', fontWeight: 700 }}>
+                                    +{c.quantityContributed} {c.quantityUnit}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

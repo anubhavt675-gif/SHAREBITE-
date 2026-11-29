@@ -4,9 +4,13 @@ import {
   Utensils, 
   ShieldCheck, 
   CheckCircle2, 
-  Clock
+  Clock,
+  FileText,
+  ExternalLink
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { NGOPortalApi } from '../../services/ngoPortalApi';
+import type { NGOVerificationRecord } from '../../types';
 import { PageLoader } from '../../components/states/LoadingState';
 import styles from './AdminPage.module.css';
 
@@ -32,8 +36,9 @@ interface FoodRow {
 }
 
 export default function AdminPage() {
-  const [activeTab, setActiveTab] = useState<'users' | 'listings' | 'system'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'ngo_verifications' | 'listings' | 'system'>('users');
   const [users, setUsers] = useState<ProfileRow[]>([]);
+  const [ngoVerifications, setNgoVerifications] = useState<NGOVerificationRecord[]>([]);
   const [listings, setListings] = useState<FoodRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -41,13 +46,15 @@ export default function AdminPage() {
   const fetchAdminData = async () => {
     setLoading(true);
     try {
-      const [usersRes, listingsRes] = await Promise.all([
+      const [usersRes, listingsRes, verifList] = await Promise.all([
         supabase.from('profiles').select('id, full_name, email, role, is_verified, city, created_at').order('created_at', { ascending: false }).limit(50),
-        supabase.from('food_listings').select('id, title, category, servings, status, city, is_urgent, created_at').order('created_at', { ascending: false }).limit(50)
+        supabase.from('food_listings').select('id, title, category, servings, status, city, is_urgent, created_at').order('created_at', { ascending: false }).limit(50),
+        NGOPortalApi.adminGetNgoVerifications(),
       ]);
 
       if (usersRes.data) setUsers(usersRes.data as ProfileRow[]);
       if (listingsRes.data) setListings(listingsRes.data as FoodRow[]);
+      setNgoVerifications(verifList);
     } catch (err) {
       console.error('Failed to load admin data:', err);
     } finally {
@@ -155,7 +162,14 @@ export default function AdminPage() {
           className={`${styles.tab} ${activeTab === 'users' ? styles.tabActive : ''}`}
           onClick={() => setActiveTab('users')}
         >
-          User Profiles & Verifications ({totalUsers})
+          User Profiles ({totalUsers})
+        </button>
+        <button
+          className={`${styles.tab} ${activeTab === 'ngo_verifications' ? styles.tabActive : ''}`}
+          onClick={() => setActiveTab('ngo_verifications')}
+          data-testid="admin-ngo-verifications-tab"
+        >
+          NGO Verification Queue ({ngoVerifications.length})
         </button>
         <button
           className={`${styles.tab} ${activeTab === 'listings' ? styles.tabActive : ''}`}
@@ -321,10 +335,142 @@ export default function AdminPage() {
               <div>
                 <strong>Storage Buckets</strong>
                 <p style={{ color: 'var(--color-muted)', fontSize: 'var(--font-size-xs)' }}>
-                  Public food-images and avatars storage ready
+                  Public food-images, avatars, and private ngo-verification-docs ready
                 </p>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* NGO Verification Queue Tab */}
+      {activeTab === 'ngo_verifications' && (
+        <div className={styles.tableCard}>
+          <div className={styles.tableHeader}>
+            <h2 className={styles.tableTitle}>NGO Registration Verification Queue</h2>
+          </div>
+          <div className={styles.tableResponsive}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Organization</th>
+                  <th>Registration No.</th>
+                  <th>Contact &amp; City</th>
+                  <th>Documents</th>
+                  <th>Status</th>
+                  <th>Decision</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ngoVerifications.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', color: 'var(--color-muted)', padding: 24 }}>
+                      No NGO verification submissions yet.
+                    </td>
+                  </tr>
+                ) : (
+                  ngoVerifications.map((rec) => (
+                    <tr key={rec.id} data-testid={`admin-ngo-verif-row-${rec.id}`}>
+                      <td>
+                        <strong>{rec.organizationName}</strong>
+                        <div style={{ fontSize: 12, color: '#64748b' }}>{rec.registrationType}</div>
+                      </td>
+                      <td>{rec.registrationNumber}</td>
+                      <td>
+                        <div>{rec.contactPerson}</div>
+                        <div style={{ fontSize: 12, color: '#64748b' }}>
+                          {rec.city || rec.address} {rec.contactPhone ? `· ${rec.contactPhone}` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        {rec.documentPaths.length === 0 ? (
+                          <span style={{ fontSize: 12, color: '#94a3b8' }}>No files attached</span>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {rec.documentPaths.map((p) => (
+                              <button
+                                key={p}
+                                type="button"
+                                onClick={async () => {
+                                  const url = await NGOPortalApi.getVerificationDocSignedUrl(p);
+                                  if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                                }}
+                                style={{
+                                  border: 'none',
+                                  background: 'none',
+                                  color: '#2563eb',
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  padding: 0,
+                                }}
+                              >
+                                <FileText size={12} /> {p.split('/').pop()} <ExternalLink size={10} />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={`${styles.badge} ${
+                            rec.status === 'verified'
+                              ? styles.badgeSuccess
+                              : rec.status === 'rejected'
+                                ? ''
+                                : styles.badgeWarning
+                          }`}
+                        >
+                          {rec.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className={styles.actionBtn}
+                            disabled={updatingId === rec.id}
+                            onClick={async () => {
+                              setUpdatingId(rec.id);
+                              try {
+                                await NGOPortalApi.adminReviewNgoVerification(rec.id, 'verified', 'Approved by ShareBite Admin');
+                                await fetchAdminData();
+                              } finally {
+                                setUpdatingId(null);
+                              }
+                            }}
+                            data-testid={`admin-approve-ngo-${rec.id}`}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.actionBtn}
+                            disabled={updatingId === rec.id}
+                            onClick={async () => {
+                              const reason = window.prompt('Rejection reason for NGO:') || 'Document details need clarification';
+                              setUpdatingId(rec.id);
+                              try {
+                                await NGOPortalApi.adminReviewNgoVerification(rec.id, 'rejected', undefined, reason);
+                                await fetchAdminData();
+                              } finally {
+                                setUpdatingId(null);
+                              }
+                            }}
+                            data-testid={`admin-reject-ngo-${rec.id}`}
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
