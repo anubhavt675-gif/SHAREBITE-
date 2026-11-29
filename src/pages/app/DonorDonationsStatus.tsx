@@ -1,10 +1,11 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { MapPin, Clock, Package, Plus, RefreshCw, Loader2, MessageSquare } from 'lucide-react';
+import { MapPin, Clock, Package, Plus, RefreshCw, Loader2, MessageSquare, Trash2, AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ClaimsService } from '../../services/claims';
 import { DonationService } from '../../services/donations';
 import { ChatService } from '../../services/chat';
+import { NotificationsService } from '../../services/notifications';
 import LiveTrackingMap from '../../components/map/LiveTrackingMap';
 import { formatDistanceToNow } from 'date-fns';
 import styles from './DonorDonationsStatus.module.css';
@@ -31,6 +32,26 @@ function getActiveStep(row: any): number {
   return 0;
 }
 
+function canDeleteDonation(row: any): boolean {
+  const status = String(row.status || '').toLowerCase();
+  const deliveryStatus = String(row.delivery_status || '').toLowerCase();
+  const claimStatus = String(row.claim_status || '').toLowerCase();
+
+  if (!['available', 'expired', 'cancelled'].includes(status)) {
+    return false;
+  }
+  if (row.assigned_rider_id || row.rider_id || row.rider_user_id || row.rider_name) {
+    return false;
+  }
+  if (row.delivery_task_id && deliveryStatus !== 'cancelled') {
+    return false;
+  }
+  if (claimStatus && !['cancelled', 'expired'].includes(claimStatus)) {
+    return false;
+  }
+  return true;
+}
+
 export default function DonorDonationsStatus() {
   const { user } = useAuth();
   const userId = user?.id;
@@ -38,6 +59,20 @@ export default function DonorDonationsStatus() {
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const inFlightDeleteRef = useRef<Set<string>>(new Set());
+
+  const showToast = useCallback((kind: 'success' | 'error', text: string) => {
+    setToast({ kind, text });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   const fetchData = useCallback(async (isSilent = false) => {
     if (!userId) return;
@@ -78,8 +113,41 @@ export default function DonorDonationsStatus() {
     const sub = ClaimsService.subscribeToDonorListings(userId, () => {
       fetchDataRef.current(true);
     });
-    return () => { sub.unsubscribe(); };
-  }, [userId]);
+    const notifSub = NotificationsService.subscribeToNotifications(userId, (notif) => {
+      if (notif?.type === 'food_delivered' || notif?.type === 'delivery_update' || notif?.type === 'ngo_receipt_confirmed') {
+        fetchDataRef.current(true);
+        if (notif.type === 'food_delivered') {
+          showToast('success', notif.body || 'Your donated food has been successfully delivered.');
+        }
+      }
+    });
+    return () => {
+      sub.unsubscribe();
+      notifSub.unsubscribe();
+    };
+  }, [userId, showToast]);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const targetId = deleteTarget.id;
+    if (inFlightDeleteRef.current.has(targetId)) return;
+
+    inFlightDeleteRef.current.add(targetId);
+    setDeletingId(targetId);
+    try {
+      await DonationService.deleteListing(targetId);
+      setRows((prev) => prev.filter((r) => r.id !== targetId));
+      setDeleteTarget(null);
+      showToast('success', 'Food donation deleted successfully.');
+    } catch (err: any) {
+      setDeleteTarget(null);
+      showToast('error', err?.message || 'Unable to delete this food donation.');
+      fetchDataRef.current(true);
+    } finally {
+      inFlightDeleteRef.current.delete(targetId);
+      setDeletingId(null);
+    }
+  };
 
   if (loading) return (
     <div style={{ textAlign: 'center', padding: 64 }}>
@@ -87,8 +155,29 @@ export default function DonorDonationsStatus() {
     </div>
   );
 
+  const toastBanner = toast ? (
+    <div
+      role="status"
+      className={`${styles.toastBanner} ${toast.kind === 'success' ? styles.toastSuccess : styles.toastError}`}
+    >
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        {toast.kind === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+        {toast.text}
+      </span>
+      <button
+        type="button"
+        className={styles.toastClose}
+        onClick={() => setToast(null)}
+        aria-label="Dismiss notification"
+      >
+        <X size={14} />
+      </button>
+    </div>
+  ) : null;
+
   if (rows.length === 0) return (
     <div className={styles.page}>
+      {toastBanner}
       <div className={styles.emptyState}>
         <div className={styles.emptyIcon}>🍱</div>
         <h2 className={styles.emptyTitle}>No donations yet</h2>
@@ -100,6 +189,7 @@ export default function DonorDonationsStatus() {
 
   return (
     <div className={styles.page}>
+      {toastBanner}
       <div className={styles.pageHeader}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
@@ -126,6 +216,18 @@ export default function DonorDonationsStatus() {
           const isExpired = deadline && new Date(deadline) < new Date();
           const title = row.title || row.food_title || 'Food Donation';
           const status = row.status || 'available';
+          const ds = row.delivery_status;
+          const cs = row.claim_status;
+          const displayStatus =
+            ds === 'completed' || status === 'completed'
+              ? 'completed'
+              : ds === 'delivered' || cs === 'delivered'
+              ? 'delivered'
+              : status;
+          const isFinished =
+            activeStep >= 4 &&
+            ['completed', 'delivered', 'distributed'].includes(displayStatus);
+          const completedAt = row.delivery_confirmed_at || row.completed_at || row.delivered_at;
           const city = row.city || row.pickup_city;
 
           return (
@@ -134,8 +236,8 @@ export default function DonorDonationsStatus() {
               <div className={styles.cardBody}>
                 <div className={styles.cardTitleRow}>
                   <h3 className={styles.cardTitle}>{title}</h3>
-                  <span className={`${styles.statusBadge} ${styles[`status_${status}`] || styles.status_available}`}>
-                    {status.replace(/_/g, ' ')}
+                  <span className={`${styles.statusBadge} ${styles[`status_${displayStatus}`] || styles.status_available}`}>
+                    {displayStatus.replace(/_/g, ' ')}
                   </span>
                 </div>
 
@@ -219,7 +321,7 @@ export default function DonorDonationsStatus() {
                 {/* Lifecycle timeline */}
                 <div className={styles.timeline}>
                   {LIFECYCLE_STEPS.map((step, idx) => {
-                    const isDone = idx < activeStep;
+                    const isDone = isFinished ? idx <= activeStep : idx < activeStep;
                     const isActive = idx === activeStep;
                     return (
                       <div key={step.key} className={styles.timelineStep}>
@@ -231,6 +333,11 @@ export default function DonorDonationsStatus() {
                       </div>
                     );
                   })}
+                  {isFinished && completedAt && (
+                    <div style={{ fontSize: 12, color: '#065f46', fontWeight: 600, marginTop: 6 }}>
+                      ✓ Delivered {formatDistanceToNow(new Date(completedAt), { addSuffix: true })} ({new Date(completedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -265,6 +372,7 @@ export default function DonorDonationsStatus() {
                   )}
                   {['available', 'partially_reserved'].includes(status) && (
                     <button
+                      type="button"
                       className={`${styles.btn} ${styles.btnCancel}`}
                       onClick={async () => {
                         if (window.confirm('Cancel this donation?')) {
@@ -272,12 +380,22 @@ export default function DonorDonationsStatus() {
                             await DonationService.cancelListing(row.id);
                             fetchData(true);
                           } catch (err: any) {
-                            alert(err?.message || 'Unable to cancel this donation.');
+                            showToast('error', err?.message || 'Unable to cancel this donation.');
                           }
                         }
                       }}
                     >
                       Cancel
+                    </button>
+                  )}
+                  {canDeleteDonation(row) && (
+                    <button
+                      type="button"
+                      className={`${styles.btn} ${styles.btnDelete}`}
+                      disabled={deletingId === row.id}
+                      onClick={() => setDeleteTarget({ id: row.id, title })}
+                    >
+                      <Trash2 size={13} /> Delete
                     </button>
                   )}
                 </div>
@@ -286,6 +404,54 @@ export default function DonorDonationsStatus() {
           );
         })}
       </div>
+
+      {deleteTarget && (
+        <div
+          className={styles.modalOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-donation-title"
+          onClick={() => {
+            if (!deletingId) setDeleteTarget(null);
+          }}
+        >
+          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.modalHeader}>
+              <AlertTriangle size={20} color="#dc2626" />
+              <h3 id="delete-donation-title" className={styles.modalTitle}>
+                Delete Food Donation
+              </h3>
+            </div>
+            <p className={styles.modalBody}>
+              Are you sure you want to delete this food donation? This action cannot be undone.
+            </p>
+            <div className={styles.modalActions}>
+              <button
+                type="button"
+                className={styles.modalBtnCancel}
+                disabled={Boolean(deletingId)}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.modalBtnDelete}
+                disabled={Boolean(deletingId)}
+                onClick={handleConfirmDelete}
+              >
+                {deletingId ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" /> Deleting...
+                  </>
+                ) : (
+                  'Delete Donation'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

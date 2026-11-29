@@ -110,7 +110,6 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   const { user, authStatus, authError, retryAuth, logout } = useAuth();
-  const location = useLocation();
 
   if (authStatus === 'initializing' || authStatus === 'loading_profile') {
     return (
@@ -133,33 +132,18 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (user) {
-    // If a logged-in user visits role select or a different role's login/register portal,
-    // allow them to view the page to log in or switch portals cleanly without redirect loops.
-    const currentRole = user.role;
-    const isTargetingDifferentRole =
-      location.pathname === '/register' ||
-      location.pathname === '/login' ||
-      (currentRole !== 'rider' && location.pathname.includes('/rider')) ||
-      (currentRole !== 'donor' && location.pathname.includes('/donor')) ||
-      (currentRole !== 'ngo' &&
-        currentRole !== 'acceptor' &&
-        currentRole !== 'receiver' &&
-        (location.pathname.includes('/acceptor') || location.pathname.includes('/ngo')));
-
-    if (!isTargetingDifferentRole) {
-      const destination = getRoleDashboardPath(user.role);
-      if (!destination) {
-        return (
-          <AuthStateScreen
-            mode="invalid_role"
-            message={`Your account has an unrecognized role ("${user.role}").`}
-            onRetry={retryAuth}
-            onSignOut={logout}
-          />
-        );
-      }
-      return <Navigate to={destination} replace />;
+    const destination = getRoleDashboardPath(user.role);
+    if (!destination) {
+      return (
+        <AuthStateScreen
+          mode="invalid_role"
+          message={`Your account has an unrecognized role ("${user.role}").`}
+          onRetry={retryAuth}
+          onSignOut={logout}
+        />
+      );
     }
+    return <Navigate to={destination} replace />;
   }
 
   return <>{children}</>;

@@ -6,6 +6,7 @@ import {
   Search, Bell, Bike, Heart, Leaf,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { getRoleDashboardPath } from '../../services/auth';
 import riderPhoto from '../../assets/rider_delivery_photo.jpg';
 import leafTopLeft from '../../assets/leaf_top_left.png';
 import leafBottomLeft from '../../assets/leaf_bottom_left.png';
@@ -47,7 +48,7 @@ function ShareBiteLogoFull({ compact = false }: { compact?: boolean }) {
 export default function RiderRegisterPage({ initialMode }: { initialMode?: 'register' | 'login' } = {}) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, login, signup, signInWithGoogle, switchRole } = useAuth();
+  const { login, signup, signInWithGoogle } = useAuth();
 
   const isLoginRoute = initialMode === 'login' || location.pathname.startsWith('/login');
   const [mode, setMode] = useState<'register' | 'login'>(isLoginRoute ? 'login' : 'register');
@@ -61,22 +62,8 @@ export default function RiderRegisterPage({ initialMode }: { initialMode?: 'regi
   const [showPassword, setShowPassword] = useState(false);
 
   const [loading, setLoading] = useState(false);
-  const [switchingRole, setSwitchingRole] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-
-  const handleActivateRider = async () => {
-    setSwitchingRole(true);
-    setError(null);
-    try {
-      await switchRole('rider');
-      navigate('/rider-dashboard', { replace: true });
-    } catch (err: any) {
-      setError(err?.message || 'Failed to switch role to Rider.');
-    } finally {
-      setSwitchingRole(false);
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,8 +76,8 @@ export default function RiderRegisterPage({ initialMode }: { initialMode?: 'regi
       }
       setLoading(true);
       try {
-        await login(email.trim(), password, 'rider');
-        navigate('/rider-dashboard', { replace: true });
+        const loggedInUser = await login(email.trim(), password, 'rider');
+        navigate(getRoleDashboardPath(loggedInUser.role) || '/rider-dashboard', { replace: true });
       } catch (err: any) {
         const msg = err?.message || 'Login failed. Please check your credentials.';
         setError(msg.replace(/^ROLE_MISMATCH:\s*/, ''));
@@ -151,9 +138,6 @@ export default function RiderRegisterPage({ initialMode }: { initialMode?: 'regi
     setError(null);
     setLoading(true);
     try {
-      try {
-        localStorage.setItem('sharebite_active_role_override', 'rider');
-      } catch {}
       await signInWithGoogle('rider');
     } catch (err: any) {
       setError(err.message || 'Google sign-in failed. Please try again.');
@@ -320,47 +304,6 @@ export default function RiderRegisterPage({ initialMode }: { initialMode?: 'regi
               <div className={styles.errorBox} role="alert">
                 <AlertCircle size={15} />
                 <span>{error}</span>
-              </div>
-            )}
-
-            {/* Active Session Role Switcher */}
-            {user && user.role !== 'rider' && (
-              <div
-                style={{
-                  background: '#FFF7ED',
-                  border: '1.5px solid #FDBA74',
-                  borderRadius: 10,
-                  padding: '10px 12px',
-                  marginBottom: 8,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 7,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Bike size={18} color="#EA580C" />
-                  <div>
-                    <strong style={{ display: 'block', fontSize: '12px', color: '#9A3412' }}>
-                      Signed in as {user.name || user.email} ({user.role})
-                    </strong>
-                    <span style={{ fontSize: '11px', color: '#C2410C' }}>
-                      Switch this account to Rider mode right now.
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleActivateRider}
-                  disabled={switchingRole}
-                  className={styles.ctaBtn}
-                  style={{ marginTop: 0, height: 34, fontSize: '0.8rem' }}
-                >
-                  {switchingRole ? (
-                    <Loader2 size={15} className={styles.spinner} />
-                  ) : (
-                    'Activate Rider Role & Open Dashboard →'
-                  )}
-                </button>
               </div>
             )}
 

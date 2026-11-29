@@ -45,7 +45,7 @@ export function ShareBiteLogo() {
 }
 
 export default function Navbar({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
-  const { user, logout, switchRole } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [unreadCount, setUnreadCount] = useState(0);
@@ -57,7 +57,6 @@ export default function Navbar({ onToggleSidebar }: { onToggleSidebar?: () => vo
     NGODiscoveryService.getRecentSearches()
   );
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
-  const [switchingRole, setSwitchingRole] = useState(false);
 
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -176,21 +175,6 @@ export default function Navbar({ onToggleSidebar }: { onToggleSidebar?: () => vo
     }
   };
 
-  const handleSwitchRole = async (target: 'donor' | 'rider' | 'ngo') => {
-    if (switchingRole) return;
-    setSwitchingRole(true);
-    try {
-      setShowUserMenu(false);
-      const switched = await switchRole(target);
-      const dest = getSafeDashboardPath(switched.role);
-      navigate(dest, { replace: true });
-    } catch (err) {
-      console.error('Failed to switch role:', err);
-    } finally {
-      setSwitchingRole(false);
-    }
-  };
-
   const isApp = location.pathname.startsWith('/dashboard') ||
     location.pathname.startsWith('/donor-') ||
     location.pathname.startsWith('/rider-') ||
@@ -248,8 +232,9 @@ export default function Navbar({ onToggleSidebar }: { onToggleSidebar?: () => vo
   }, [userId]);
 
   const handleLogout = async () => {
+    setShowUserMenu(false);
     await logout();
-    navigate('/');
+    navigate('/register', { replace: true });
   };
 
   const handleSearch = (e: React.FormEvent) => {
@@ -288,48 +273,6 @@ export default function Navbar({ onToggleSidebar }: { onToggleSidebar?: () => vo
               <Link to="/map" className={`${styles.navLink} ${location.pathname === '/map' ? styles.navLinkActive : ''}`}>Live Map</Link>
               <Link to="/chat" className={`${styles.navLink} ${location.pathname === '/chat' ? styles.navLinkActive : ''}`}>Messages</Link>
               <Link to="/impact-dashboard" className={`${styles.navLink} ${location.pathname === '/impact-dashboard' ? styles.navLinkActive : ''}`}>Fleet Stats</Link>
-              <button
-                type="button"
-                onClick={() => handleSwitchRole('donor')}
-                disabled={switchingRole}
-                style={{
-                  background: '#F0FDF4',
-                  border: '1px solid #BBF7D0',
-                  color: '#16A34A',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  fontWeight: 700,
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-                title="Switch role to Donor and view Donor Dashboard"
-              >
-                🍲 Donor Portal
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchRole('ngo')}
-                disabled={switchingRole}
-                style={{
-                  background: '#FFF7ED',
-                  border: '1px solid #FDBA74',
-                  color: '#EA580C',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  fontWeight: 700,
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-                title="Switch role to NGO and view NGO Dashboard"
-              >
-                🏢 NGO Portal
-              </button>
             </>
           ) : canonicalRole === 'ngo' ? (
             <>
@@ -338,48 +281,6 @@ export default function Navbar({ onToggleSidebar }: { onToggleSidebar?: () => vo
               <Link to="/my-claims" className={`${styles.navLink} ${location.pathname === '/my-claims' ? styles.navLinkActive : ''}`}>Incoming Deliveries</Link>
               <Link to="/requests" className={`${styles.navLink} ${location.pathname === '/requests' ? styles.navLinkActive : ''}`}>Distribution Log</Link>
               <Link to="/chat" className={`${styles.navLink} ${location.pathname === '/chat' ? styles.navLinkActive : ''}`}>Chat</Link>
-              <button
-                type="button"
-                onClick={() => handleSwitchRole('donor')}
-                disabled={switchingRole}
-                style={{
-                  background: '#F0FDF4',
-                  border: '1px solid #BBF7D0',
-                  color: '#16A34A',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  fontWeight: 700,
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-                title="Switch role to Donor and view Donor Dashboard"
-              >
-                🍲 Donor Portal
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchRole('rider')}
-                disabled={switchingRole}
-                style={{
-                  background: '#FFF7ED',
-                  border: '1px solid #FDBA74',
-                  color: '#EA580C',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  fontWeight: 700,
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-                title="Switch role to Rider and view Rider Dashboard"
-              >
-                🛵 Rider Portal
-              </button>
             </>
           ) : canonicalRole === 'community' ? (
             <>
@@ -403,48 +304,6 @@ export default function Navbar({ onToggleSidebar }: { onToggleSidebar?: () => vo
               <Link to="/donor-donations" className={`${styles.navLink} ${location.pathname === '/donor-donations' ? styles.navLinkActive : ''}`}>Track Deliveries</Link>
               <Link to="/discover" className={`${styles.navLink} ${location.pathname === '/discover' ? styles.navLinkActive : ''}`}>Network</Link>
               <Link to="/chat" className={`${styles.navLink} ${location.pathname === '/chat' ? styles.navLinkActive : ''}`}>Chat</Link>
-              <button
-                type="button"
-                onClick={() => handleSwitchRole('rider')}
-                disabled={switchingRole}
-                style={{
-                  background: '#FFF7ED',
-                  border: '1px solid #FDBA74',
-                  color: '#EA580C',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  fontWeight: 700,
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-                title="Switch role to Rider and view Rider Dashboard"
-              >
-                🛵 Rider Portal
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchRole('ngo')}
-                disabled={switchingRole}
-                style={{
-                  background: '#FEF3C7',
-                  border: '1px solid #FCD34D',
-                  color: '#D97706',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  fontWeight: 700,
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-                title="Switch role to NGO and view NGO Dashboard"
-              >
-                🏢 NGO Portal
-              </button>
             </>
           ) : null}
         </div>
@@ -659,72 +518,6 @@ export default function Navbar({ onToggleSidebar }: { onToggleSidebar?: () => vo
                     <Link to="/donor-donations" className={styles.menuItem} onClick={() => setShowUserMenu(false)}>
                       My Food Donations
                     </Link>
-                  )}
-                  {canonicalRole === 'donor' && (
-                    <>
-                      <button
-                        type="button"
-                        className={styles.menuItem}
-                        onClick={() => handleSwitchRole('rider')}
-                        disabled={switchingRole}
-                        style={{ color: '#EA580C', fontWeight: 700 }}
-                      >
-                        🛵 Switch to Rider Portal
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.menuItem}
-                        onClick={() => handleSwitchRole('ngo')}
-                        disabled={switchingRole}
-                        style={{ color: '#D97706', fontWeight: 700 }}
-                      >
-                        🏢 Switch to NGO Portal
-                      </button>
-                    </>
-                  )}
-                  {canonicalRole === 'rider' && (
-                    <>
-                      <button
-                        type="button"
-                        className={styles.menuItem}
-                        onClick={() => handleSwitchRole('donor')}
-                        disabled={switchingRole}
-                        style={{ color: '#16A34A', fontWeight: 700 }}
-                      >
-                        🍲 Switch to Donor Portal
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.menuItem}
-                        onClick={() => handleSwitchRole('ngo')}
-                        disabled={switchingRole}
-                        style={{ color: '#EA580C', fontWeight: 700 }}
-                      >
-                        🏢 Switch to NGO Portal
-                      </button>
-                    </>
-                  )}
-                  {canonicalRole === 'ngo' && (
-                    <>
-                      <button
-                        type="button"
-                        className={styles.menuItem}
-                        onClick={() => handleSwitchRole('donor')}
-                        disabled={switchingRole}
-                        style={{ color: '#16A34A', fontWeight: 700 }}
-                      >
-                        🍲 Switch to Donor Portal
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.menuItem}
-                        onClick={() => handleSwitchRole('rider')}
-                        disabled={switchingRole}
-                        style={{ color: '#EA580C', fontWeight: 700 }}
-                      >
-                        🛵 Switch to Rider Portal
-                      </button>
-                    </>
                   )}
                   <Link to="/profile" className={styles.menuItem} onClick={() => setShowUserMenu(false)}>
                     <User size={14} /> Profile

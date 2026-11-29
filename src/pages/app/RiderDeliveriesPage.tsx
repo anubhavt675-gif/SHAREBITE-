@@ -253,13 +253,24 @@ export default function RiderDeliveriesPage() {
       });
       return;
     }
+    if (busyId === task.id) return;
+    if ((nextStatus === 'delivered' || nextStatus === 'completed') && task.status === 'completed') {
+      return;
+    }
+    if (nextStatus === 'delivered' && task.status === 'delivered') {
+      return;
+    }
+
     setBusyId(task.id);
     setFeedback(null);
     try {
       await ClaimsService.updateDeliveryTaskStatus(task.id, nextStatus);
       setFeedback({
         type: 'ok',
-        text: `Updated status to "${STATUS_LABELS[nextStatus] || nextStatus}".`,
+        text:
+          nextStatus === 'delivered' || nextStatus === 'completed'
+            ? 'Delivery confirmed! Donor and NGO dashboards have been updated in real time.'
+            : `Updated status to "${STATUS_LABELS[nextStatus] || nextStatus}".`,
       });
       await fetchAll(true);
     } catch (e: any) {

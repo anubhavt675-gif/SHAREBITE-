@@ -29,7 +29,7 @@ interface Props {
 }
 
 export default function Sidebar({ open, onClose }: Props) {
-  const { user, logout, switchRole, isSwitchingRole } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const role = normalizeRole(user?.role);
@@ -39,22 +39,6 @@ export default function Sidebar({ open, onClose }: Props) {
   const userId = user?.id;
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
-  const [switchingRole, setSwitchingRole] = useState(false);
-
-  const handleRoleSwitch = async (targetRole: 'donor' | 'rider' | 'ngo') => {
-    if (switchingRole || isSwitchingRole) return;
-    setSwitchingRole(true);
-    try {
-      if (window.innerWidth < 1024) onClose();
-      await switchRole(targetRole);
-      const dest = targetRole === 'rider' ? '/rider-dashboard' : targetRole === 'ngo' ? '/ngo-dashboard' : '/donor-dashboard';
-      navigate(dest, { replace: true });
-    } catch (err) {
-      console.error('Sidebar role switch error:', err);
-    } finally {
-      setSwitchingRole(false);
-    }
-  };
 
   useEffect(() => {
     if (!userId) {
@@ -256,7 +240,7 @@ export default function Sidebar({ open, onClose }: Props) {
   const handleSidebarLogout = async () => {
     if (window.innerWidth < 1024) onClose();
     await logout();
-    navigate('/');
+    navigate('/register', { replace: true });
   };
 
   return (
@@ -350,81 +334,6 @@ export default function Sidebar({ open, onClose }: Props) {
               <span className={styles.navIcon}><LogOut size={18} /></span>
               <span className={styles.navLabel}>Logout</span>
             </button>
-          )}
-
-          {role === 'donor' && (
-            <>
-              <button
-                type="button"
-                className={styles.navItem}
-                style={{ color: '#EA580C', fontWeight: 700, marginTop: 4 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={() => handleRoleSwitch('rider')}
-              >
-                <span className={styles.navIcon}><Bike size={18} /></span>
-                <span className={styles.navLabel}>🛵 Switch to Rider Portal</span>
-              </button>
-              <button
-                type="button"
-                className={styles.navItem}
-                style={{ color: '#D97706', fontWeight: 700, marginTop: 2 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={() => handleRoleSwitch('ngo')}
-              >
-                <span className={styles.navIcon}><Building2 size={18} /></span>
-                <span className={styles.navLabel}>🏢 Switch to NGO Portal</span>
-              </button>
-            </>
-          )}
-
-          {role === 'rider' && (
-            <>
-              <button
-                type="button"
-                className={styles.navItem}
-                style={{ color: '#16A34A', fontWeight: 700, marginTop: 4 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={() => handleRoleSwitch('donor')}
-              >
-                <span className={styles.navIcon}><Utensils size={18} /></span>
-                <span className={styles.navLabel}>🍲 Switch to Donor Portal</span>
-              </button>
-              <button
-                type="button"
-                className={styles.navItem}
-                style={{ color: '#EA580C', fontWeight: 700, marginTop: 2 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={() => handleRoleSwitch('ngo')}
-              >
-                <span className={styles.navIcon}><Building2 size={18} /></span>
-                <span className={styles.navLabel}>🏢 Switch to NGO Portal</span>
-              </button>
-            </>
-          )}
-
-          {(role === 'ngo' || isNgo) && (
-            <>
-              <button
-                type="button"
-                className={styles.navItem}
-                style={{ color: '#16A34A', fontWeight: 700, marginTop: 4 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={() => handleRoleSwitch('donor')}
-              >
-                <span className={styles.navIcon}><Utensils size={18} /></span>
-                <span className={styles.navLabel}>🍲 Switch to Donor Portal</span>
-              </button>
-              <button
-                type="button"
-                className={styles.navItem}
-                style={{ color: '#EA580C', fontWeight: 700, marginTop: 2 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={() => handleRoleSwitch('rider')}
-              >
-                <span className={styles.navIcon}><Bike size={18} /></span>
-                <span className={styles.navLabel}>🛵 Switch to Rider Portal</span>
-              </button>
-            </>
           )}
         </nav>
 

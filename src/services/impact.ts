@@ -23,7 +23,7 @@ export const ImpactService = {
       if (viewData) {
         const mealsDonated = Number(viewData.meals_donated) || 0;
         const mealsRescued = Number(viewData.meals_rescued) || 0;
-        const mealsSaved = (role === 'ngo' || role === 'receiver' || role === 'volunteer') ? mealsRescued : mealsDonated;
+        const mealsSaved = ['ngo', 'receiver', 'acceptor', 'volunteer', 'rider'].includes(role) ? mealsRescued : mealsDonated;
         const foodKg = Math.round(mealsSaved * 0.25);
         const co2Kg = Math.round(foodKg * 0.5);
 
@@ -39,7 +39,7 @@ export const ImpactService = {
       }
 
       // Fallback: manual aggregation
-      if (role === 'ngo' || role === 'receiver' || role === 'volunteer') {
+      if (['ngo', 'receiver', 'acceptor', 'volunteer', 'rider'].includes(role)) {
         const { data } = await supabase
           .from('reservations')
           .select('servings')

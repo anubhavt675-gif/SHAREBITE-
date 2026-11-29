@@ -59,7 +59,11 @@ export type NotificationType =
   | 'donation_reassigned'
   | 'pickup_started'
   | 'rider_assigned'
+  | 'delivery_update'
+  | 'food_collected'
+  | 'food_delivered'
   | 'delivery_completed'
+  | 'ngo_receipt_confirmed'
   | 'new_donation'
   | 'system';
 

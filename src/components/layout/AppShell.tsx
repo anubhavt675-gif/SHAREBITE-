@@ -7,7 +7,7 @@ import LiveOpportunityPopup from '../notifications/LiveOpportunityPopup';
 import ErrorBoundary from '../states/ErrorBoundary';
 import UserAvatar from '../ui/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
-import { normalizeRole, getSafeDashboardPath } from '../../services/auth';
+import { normalizeRole } from '../../services/auth';
 import { NotificationsService } from '../../services/notifications';
 import { ClaimsService } from '../../services/claims';
 import { LocationService } from '../../services/location';
@@ -16,13 +16,12 @@ import { supabase } from '../../lib/supabase';
 import styles from './AppShell.module.css';
 
 function RiderTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
-  const { user, logout, switchRole, isSwitchingRole } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const userId = user?.id;
 
   const [isOnline, setIsOnline] = useState(false);
   const [toggling, setToggling] = useState(false);
-  const [switchingRole, setSwitchingRole] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -151,49 +150,11 @@ function RiderTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               </Link>
               <button
                 type="button"
-                className={styles.riderDropItem}
-                style={{ color: '#16A34A', fontWeight: 600 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={async () => {
-                  setMenuOpen(false);
-                  setSwitchingRole(true);
-                  try {
-                    const switched = await switchRole('donor');
-                    const dest = getSafeDashboardPath(switched.role);
-                    navigate(dest, { replace: true });
-                  } finally {
-                    setSwitchingRole(false);
-                  }
-                }}
-              >
-                🍲 Switch to Donor Portal
-              </button>
-              <button
-                type="button"
-                className={styles.riderDropItem}
-                style={{ color: '#EA580C', fontWeight: 600 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={async () => {
-                  setMenuOpen(false);
-                  setSwitchingRole(true);
-                  try {
-                    const switched = await switchRole('ngo');
-                    const dest = getSafeDashboardPath(switched.role);
-                    navigate(dest, { replace: true });
-                  } finally {
-                    setSwitchingRole(false);
-                  }
-                }}
-              >
-                🏢 Switch to NGO Portal
-              </button>
-              <button
-                type="button"
                 className={`${styles.riderDropItem} ${styles.riderDropDanger}`}
                 onClick={async () => {
                   setMenuOpen(false);
                   await logout();
-                  navigate('/');
+                  navigate('/register', { replace: true });
                 }}
               >
                 <LogOut size={14} /> Logout
@@ -207,7 +168,7 @@ function RiderTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
 }
 
 function NGOTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
-  const { user, logout, switchRole, isSwitchingRole } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const userId = user?.id;
 
@@ -215,7 +176,6 @@ function NGOTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const [toggling, setToggling] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [switchingRole, setSwitchingRole] = useState(false);
 
   useEffect(() => {
     if (!userId) return;
@@ -359,49 +319,11 @@ function NGOTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               </Link>
               <button
                 type="button"
-                className={styles.riderDropItem}
-                style={{ color: '#16A34A', fontWeight: 600 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={async () => {
-                  setMenuOpen(false);
-                  setSwitchingRole(true);
-                  try {
-                    const switched = await switchRole('donor');
-                    const dest = getSafeDashboardPath(switched.role);
-                    navigate(dest, { replace: true });
-                  } finally {
-                    setSwitchingRole(false);
-                  }
-                }}
-              >
-                🍲 Switch to Donor Portal
-              </button>
-              <button
-                type="button"
-                className={styles.riderDropItem}
-                style={{ color: '#EA580C', fontWeight: 600 }}
-                disabled={switchingRole || isSwitchingRole}
-                onClick={async () => {
-                  setMenuOpen(false);
-                  setSwitchingRole(true);
-                  try {
-                    const switched = await switchRole('rider');
-                    const dest = getSafeDashboardPath(switched.role);
-                    navigate(dest, { replace: true });
-                  } finally {
-                    setSwitchingRole(false);
-                  }
-                }}
-              >
-                🛵 Switch to Rider Portal
-              </button>
-              <button
-                type="button"
                 className={`${styles.riderDropItem} ${styles.riderDropDanger}`}
                 onClick={async () => {
                   setMenuOpen(false);
                   await logout();
-                  navigate('/');
+                  navigate('/register', { replace: true });
                 }}
               >
                 <LogOut size={14} /> Logout

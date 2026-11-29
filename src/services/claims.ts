@@ -1422,7 +1422,7 @@ export const ClaimsService = {
     });
 
     if (!error) {
-      if (status === 'completed') {
+      if (status === 'completed' || status === 'delivered') {
         const {
           data: { user: authUser },
         } = await supabase.auth.getUser();
@@ -1515,13 +1515,13 @@ export const ClaimsService = {
         },
         delivered: {
           type: 'food_delivered',
-          title: 'Order Delivered & Completed!',
-          message: `"${fallbackListing.title || 'Your food donation'}" has been delivered!`,
+          title: 'Food Delivered Successfully',
+          message: 'Your donated food has been successfully delivered.',
         },
         completed: {
           type: 'food_delivered',
-          title: 'Order Delivered & Completed!',
-          message: `"${fallbackListing.title || 'Your food donation'}" has been delivered!`,
+          title: 'Food Delivered Successfully',
+          message: 'Your donated food has been successfully delivered.',
         },
       };
 
@@ -1538,7 +1538,7 @@ export const ClaimsService = {
               delivery_task_id: taskId,
             },
             related_food_id: taskId,
-            action_url: '/donor-dashboard',
+            action_url: '/donor-donations',
           });
         } catch {}
       }
@@ -1550,7 +1550,7 @@ export const ClaimsService = {
           .eq('user_id', user.id);
       }
 
-      if (status === 'completed') {
+      if (status === 'completed' || status === 'delivered') {
         await ChatService.closeConversationForDelivery(null, taskId, user.id).catch(() => {});
       }
 
@@ -1560,51 +1560,83 @@ export const ClaimsService = {
     // Check if taskId is in delivery_tasks table
     const { data: dtRow } = await supabase
       .from('delivery_tasks')
-      .select('id, food_listing_id, donor_id, rider_id')
+      .select('id, food_listing_id, claim_id, donor_id, ngo_id, rider_id, food_title, status')
       .eq('id', taskId)
       .maybeSingle();
 
     if (dtRow) {
+      if ((status === 'delivered' || status === 'completed') && dtRow.status === 'completed') {
+        throw new Error('This delivery has already been completed.');
+      }
+
+      const nowIso = new Date().toISOString();
+      const isFinishing = status === 'completed' || status === 'delivered';
       const { error: updErr } = await supabase
         .from('delivery_tasks')
         .update({
           status,
-          updated_at: new Date().toISOString(),
-          ...(status === 'food_collected' ? { pickup_confirmed_at: new Date().toISOString(), pickup_confirmed_by: user.id } : {}),
-          ...(status === 'completed' || status === 'delivered' ? { delivery_confirmed_at: new Date().toISOString(), completed_at: new Date().toISOString() } : {}),
+          updated_at: nowIso,
+          ...(status === 'food_collected' ? { pickup_confirmed_at: nowIso, pickup_confirmed_by: user.id } : {}),
+          ...(isFinishing ? { delivery_confirmed_at: nowIso, delivery_confirmed_by: user.id, completed_at: nowIso } : {}),
         })
         .eq('id', taskId);
 
       if (!updErr) {
         if (dtRow.food_listing_id) {
-          const flStatus =
-            status === 'completed'
-              ? 'completed'
-              : status === 'food_collected' || status === 'in_transit' || status === 'delivered'
-              ? 'picked_up'
-              : status === 'cancelled'
-              ? 'cancelled'
-              : 'reserved';
+          const flStatus = isFinishing
+            ? 'completed'
+            : status === 'food_collected' || status === 'in_transit'
+            ? 'picked_up'
+            : status === 'cancelled'
+            ? 'cancelled'
+            : 'reserved';
 
           await supabase
             .from('food_listings')
-            .update({ status: flStatus, updated_at: new Date().toISOString() })
+            .update({ status: flStatus, updated_at: nowIso })
             .eq('id', dtRow.food_listing_id);
 
           await supabase
             .from('reservations')
-            .update({ status: flStatus === 'picked_up' ? 'picked_up' : flStatus, updated_at: new Date().toISOString() })
+            .update({
+              status: flStatus === 'picked_up' ? 'picked_up' : flStatus,
+              ...(isFinishing ? { completed_at: nowIso } : {}),
+              updated_at: nowIso,
+            })
             .eq('food_listing_id', dtRow.food_listing_id);
         }
 
-        if (status === 'completed' || status === 'delivered' || status === 'cancelled') {
+        if (dtRow.claim_id && isFinishing) {
+          await supabase
+            .from('ngo_claims')
+            .update({ status: 'delivered', delivered_at: nowIso, updated_at: nowIso })
+            .eq('id', dtRow.claim_id)
+            .not('status', 'in', '(distributed,cancelled,expired)');
+        }
+
+        if (isFinishing && dtRow.donor_id) {
+          try {
+            await supabase.from('notifications').insert({
+              user_id: dtRow.donor_id,
+              type: 'food_delivered',
+              title: 'Food Delivered Successfully',
+              message: 'Your donated food has been successfully delivered.',
+              data: { delivery_task_id: taskId, food_listing_id: dtRow.food_listing_id, status },
+              related_food_id: dtRow.food_listing_id,
+              related_delivery_id: taskId,
+              action_url: '/donor-donations',
+            });
+          } catch {}
+        }
+
+        if (isFinishing || status === 'cancelled') {
           await supabase
             .from('riders')
-            .update({ is_available: true, updated_at: new Date().toISOString() })
+            .update({ is_available: true, updated_at: nowIso })
             .eq('user_id', user.id);
         }
 
-        if (status === 'completed') {
+        if (isFinishing) {
           await ChatService.closeConversationForDelivery(taskId, dtRow.food_listing_id, user.id).catch(() => {});
         }
 
@@ -1864,26 +1896,48 @@ export const ClaimsService = {
       return { unsubscribe: () => {} };
     }
 
+    let initialSubscribed = false;
+    const refreshTask = async () => {
+      const updated = await ClaimsService.getDeliveryTaskById(taskId);
+      if (updated) callback(updated);
+    };
+    const handleOnline = () => {
+      void refreshTask();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+    }
+
     const channelName = `delivery_task_${taskId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const channel = supabase
       .channel(channelName)
       .on(
         'postgres_changes',
         {
-          event: 'UPDATE',
+          event: '*',
           schema: 'public',
           table: 'delivery_tasks',
           filter: `id=eq.${taskId}`,
         },
-        async () => {
-          const updated = await ClaimsService.getDeliveryTaskById(taskId);
-          if (updated) callback(updated);
+        () => {
+          void refreshTask();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          if (!initialSubscribed) {
+            initialSubscribed = true;
+            return;
+          }
+          void refreshTask();
+        }
+      });
 
     return {
       unsubscribe: () => {
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('online', handleOnline);
+        }
         supabase.removeChannel(channel);
       },
     };
@@ -1895,12 +1949,17 @@ export const ClaimsService = {
     }
 
     let timeout: any = null;
+    let initialSubscribed = false;
     const debounced = () => {
       clearTimeout(timeout);
       timeout = setTimeout(() => {
         callback();
-      }, 450);
+      }, 300);
     };
+    const handleOnline = () => debounced();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+    }
 
     const channelName = `ngo_claims_${ngoId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const channel = supabase
@@ -1930,16 +1989,46 @@ export const ClaimsService = {
         {
           event: '*',
           schema: 'public',
+          table: 'distribution_records',
+          filter: `ngo_id=eq.${ngoId}`,
+        },
+        debounced
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
           table: 'reservations',
           filter: `user_id=eq.${ngoId}`,
         },
         debounced
       )
-      .subscribe();
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'food_listings',
+        },
+        debounced
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          if (!initialSubscribed) {
+            initialSubscribed = true;
+            return;
+          }
+          debounced();
+        }
+      });
 
     return {
       unsubscribe: () => {
         clearTimeout(timeout);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('online', handleOnline);
+        }
         supabase.removeChannel(channel);
       },
     };
@@ -1947,12 +2036,17 @@ export const ClaimsService = {
 
   subscribeToAvailableTasks(callback: () => void) {
     let timeout: any = null;
+    let initialSubscribed = false;
     const debounced = () => {
       clearTimeout(timeout);
       timeout = setTimeout(() => {
         callback();
-      }, 300);
+      }, 280);
     };
+    const handleOnline = () => debounced();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+    }
 
     const channelName = `tasks_avail_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const channel = supabase
@@ -1984,11 +2078,22 @@ export const ClaimsService = {
         },
         debounced
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          if (!initialSubscribed) {
+            initialSubscribed = true;
+            return;
+          }
+          debounced();
+        }
+      });
 
     return {
       unsubscribe: () => {
         clearTimeout(timeout);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('online', handleOnline);
+        }
         supabase.removeChannel(channel);
       },
     };
@@ -2000,12 +2105,17 @@ export const ClaimsService = {
     }
 
     let timeout: any = null;
+    let initialSubscribed = false;
     const debounced = () => {
       clearTimeout(timeout);
       timeout = setTimeout(() => {
         callback();
-      }, 450);
+      }, 300);
     };
+    const handleOnline = () => debounced();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+    }
 
     const channelName = `donor_listings_${donorId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const channel = supabase
@@ -2033,17 +2143,46 @@ export const ClaimsService = {
       .on(
         'postgres_changes',
         {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'food_listings',
+        },
+        debounced
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'ngo_claims',
+        },
+        debounced
+      )
+      .on(
+        'postgres_changes',
+        {
           event: '*',
           schema: 'public',
           table: 'reservations',
         },
         debounced
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          if (!initialSubscribed) {
+            initialSubscribed = true;
+            return;
+          }
+          debounced();
+        }
+      });
 
     return {
       unsubscribe: () => {
         clearTimeout(timeout);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('online', handleOnline);
+        }
         supabase.removeChannel(channel);
       },
     };

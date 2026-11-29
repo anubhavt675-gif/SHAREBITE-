@@ -233,7 +233,7 @@ export class NGOOperationsService {
       (c) =>
         !['distributed', 'cancelled', 'expired'].includes(c.status) &&
         !(c.collectionMethod === 'direct_ngo_pickup' && c.status === 'delivered') &&
-        !(c.deliveryStatus === 'completed' && Boolean(c.distributionRecordId))
+        !(['delivered', 'completed'].includes(c.deliveryStatus || '') && Boolean(c.distributionRecordId))
     );
 
     // Real People Fed this month (from actual distribution records, excluding rejected food)
@@ -721,10 +721,15 @@ export class NGOOperationsService {
     }
 
     let timer: any = null;
+    let initialSubscribed = false;
     const debounced = () => {
       clearTimeout(timer);
-      timer = setTimeout(onRefresh, 400);
+      timer = setTimeout(onRefresh, 350);
     };
+    const handleOnline = () => debounced();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+    }
 
     const channel = supabase
       .channel(`ngo_portal_${ngoId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
@@ -749,11 +754,22 @@ export class NGOOperationsService {
         { event: '*', schema: 'public', table: 'food_requests', filter: `ngo_id=eq.${ngoId}` },
         debounced
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          if (!initialSubscribed) {
+            initialSubscribed = true;
+            return;
+          }
+          debounced();
+        }
+      });
 
     return {
       unsubscribe: () => {
         clearTimeout(timer);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('online', handleOnline);
+        }
         supabase.removeChannel(channel);
       },
     };

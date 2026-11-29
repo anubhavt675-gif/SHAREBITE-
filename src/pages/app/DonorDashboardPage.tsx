@@ -12,6 +12,7 @@ import { ClaimsService, type DeliveryTask } from '../../services/claims';
 import { ChatService } from '../../services/chat';
 import { NGOService } from '../../services/ngo';
 import { NGOOperationsService, type NGOFoodRequest } from '../../services/ngoOperations';
+import { NotificationsService } from '../../services/notifications';
 import LiveTrackingMap from '../../components/map/LiveTrackingMap';
 import { formatDistanceToNow } from 'date-fns';
 import type { FoodListing, ImpactStats, NearbyNGO } from '../../types';
@@ -37,9 +38,16 @@ export default function DonorDashboardPage(_props: DonorDashboardProps) {
   const [openNgoRequests, setOpenNgoRequests] = useState<NGOFoodRequest[]>([]);
   const [impact, setImpact] = useState<ImpactStats | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [deliveryToast, setDeliveryToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const userLocationRef = useRef(user?.location);
+
+  useEffect(() => {
+    if (!deliveryToast) return;
+    const t = window.setTimeout(() => setDeliveryToast(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [deliveryToast]);
 
   useEffect(() => {
     userLocationRef.current = user?.location;
@@ -62,12 +70,12 @@ export default function DonorDashboardPage(_props: DonorDashboardProps) {
       setImpact(impactData);
       setOpenNgoRequests(openReqs);
 
-      // Extract active delivery tasks with real coordinates, codes & rider details
+      // Extract active in-progress delivery tasks (stop active tracking once delivered or completed)
       const liveTasks: DonorLiveTask[] = [];
       for (const row of donorDashboardRows) {
         if (
           row.delivery_task_id &&
-          ['rider_assigned', 'going_to_pickup', 'arrived_at_pickup', 'food_collected', 'in_transit', 'delivered'].includes(row.delivery_status)
+          ['rider_assigned', 'going_to_pickup', 'arrived_at_pickup', 'food_collected', 'in_transit'].includes(row.delivery_status)
         ) {
           liveTasks.push({
             id: row.delivery_task_id,
@@ -126,6 +134,21 @@ export default function DonorDashboardPage(_props: DonorDashboardProps) {
       fetchDonorDataRef.current(true);
     });
 
+    const notifSub = NotificationsService.subscribeToNotifications(userId, (notif) => {
+      if (
+        notif?.type === 'food_delivered' ||
+        notif?.type === 'delivery_update' ||
+        notif?.type === 'food_collected' ||
+        notif?.type === 'ngo_receipt_confirmed' ||
+        notif?.type === 'donation_claimed'
+      ) {
+        fetchDonorDataRef.current(true);
+        if (notif.type === 'food_delivered') {
+          setDeliveryToast(notif.body || 'Your donated food has been successfully delivered.');
+        }
+      }
+    });
+
     const refreshUnread = () => {
       ChatService.getTotalUnreadCount(userId)
         .then(setUnreadChatCount)
@@ -136,6 +159,7 @@ export default function DonorDashboardPage(_props: DonorDashboardProps) {
 
     return () => {
       sub.unsubscribe();
+      notifSub.unsubscribe();
       chatSub.unsubscribe();
     };
   }, [userId]);
@@ -166,7 +190,7 @@ export default function DonorDashboardPage(_props: DonorDashboardProps) {
 
   // Completed/past donations
   const completedDonations = useMemo(() => {
-    return listings.filter(l => l.status === 'completed' || l.status === 'picked_up');
+    return listings.filter(l => l.status === 'completed');
   }, [listings]);
 
   if (loading) {
@@ -182,6 +206,34 @@ export default function DonorDashboardPage(_props: DonorDashboardProps) {
 
   return (
     <div className={styles.page}>
+      {deliveryToast && (
+        <div
+          role="status"
+          style={{
+            background: '#ecfdf5',
+            border: '1.5px solid #6ee7b7',
+            color: '#065f46',
+            borderRadius: 12,
+            padding: '12px 16px',
+            marginBottom: 16,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontWeight: 600,
+            fontSize: 13.5,
+          }}
+        >
+          <span>✅ {deliveryToast}</span>
+          <button
+            type="button"
+            onClick={() => setDeliveryToast(null)}
+            style={{ background: 'none', border: 'none', color: '#065f46', cursor: 'pointer', fontWeight: 700 }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* ── 1. Hero Banner ── */}
       <div className={styles.heroBanner}>
         <div className={styles.heroContent}>

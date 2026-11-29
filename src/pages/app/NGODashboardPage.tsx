@@ -44,8 +44,14 @@ function getCollectionBadge(claim: NgoClaim): {
     }
     return { label: 'Direct Pickup', tone: 'orange', subtext: 'Collect Now' };
   }
-  if (ds === 'delivered' || ds === 'arrived_at_pickup') {
-    return { label: 'Rider Arrived', tone: 'amber', subtext: 'Collect Now' };
+  if (ds === 'completed') {
+    return { label: 'Delivered & Completed', tone: 'green', subtext: 'Completed' };
+  }
+  if (ds === 'delivered') {
+    return { label: 'Food Delivered', tone: 'green', subtext: 'Confirm Receipt' };
+  }
+  if (ds === 'arrived_at_pickup') {
+    return { label: 'Rider at Pickup', tone: 'amber', subtext: 'Collecting from Donor' };
   }
   if (ds === 'food_collected' || ds === 'in_transit') {
     return { label: 'Food Collected', tone: 'green', subtext: 'Heading to NGO' };
@@ -338,7 +344,7 @@ export default function NGODashboardPage() {
             )}
           </div>
 
-          {selectedCollection && selectedCollection.deliveryTaskId ? (
+          {selectedCollection && selectedCollection.deliveryTaskId && !['delivered', 'completed'].includes(selectedCollection.deliveryStatus || selectedCollection.status) ? (
             <div className={styles.mapPanelWrap}>
               <LiveTrackingMap
                 deliveryTaskId={selectedCollection.deliveryTaskId}

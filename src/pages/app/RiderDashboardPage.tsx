@@ -221,7 +221,7 @@ export default function RiderDashboardPage() {
   }, [activeTaskId, userId]);
 
   const completedDeliveries = useMemo(
-    () => myTasks.filter((t) => t.status === 'completed' || (t.status === 'delivered' && Boolean(t.ngoId))),
+    () => myTasks.filter((t) => t.status === 'completed' || t.status === 'delivered'),
     [myTasks]
   );
 
@@ -384,15 +384,24 @@ export default function RiderDashboardPage() {
       return handleVerifyAndConfirmPickup(task, codeToUse);
     }
 
+    if (busyId === task.id) return;
+    if ((nextStatus === 'delivered' || nextStatus === 'completed') && task.status === 'completed') {
+      return;
+    }
+    if (nextStatus === 'delivered' && task.status === 'delivered') {
+      return;
+    }
+
     setBusyId(task.id);
     setActionBanner(null);
     try {
       await ClaimsService.updateDeliveryTaskStatus(task.id, nextStatus);
       setActionBanner({
         kind: 'ok',
-        text: nextStatus === 'completed'
-          ? '🎉 Delivery Completed! Food handover successfully recorded. You are now available for new food pickups.'
-          : `Delivery status updated to ${STATUS_BADGES[nextStatus] || nextStatus}.`,
+        text:
+          nextStatus === 'delivered' || nextStatus === 'completed'
+            ? '🎉 Delivery Completed! Food handover recorded and Donor & NGO dashboards updated.'
+            : `Delivery status updated to ${STATUS_BADGES[nextStatus] || nextStatus}.`,
       });
       await fetchData(true);
     } catch (e: any) {
@@ -935,7 +944,7 @@ export default function RiderDashboardPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleUpdateActiveStatus(activeTask, 'completed')}
+                  onClick={() => handleUpdateActiveStatus(activeTask, 'delivered')}
                   disabled={busyId === activeTask.id}
                   style={{
                     background: '#16a34a',

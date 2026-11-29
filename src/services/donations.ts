@@ -533,6 +533,116 @@ export const DonationService = {
     return !error;
   },
 
+  async deleteListing(listingId: string): Promise<boolean> {
+    if (!isValidUUID(listingId)) {
+      throw new Error('Invalid food donation ID.');
+    }
+
+    const { data: { session } } = await supabase.auth.getSession();
+    const userId = session?.user?.id;
+    if (!userId) {
+      throw new Error('Authentication required to delete a food donation.');
+    }
+
+    const { data: rpcOk, error: rpcErr } = await supabase.rpc('delete_food_donation', {
+      p_food_listing_id: listingId,
+    });
+
+    if (!rpcErr) {
+      return !!rpcOk;
+    }
+
+    if (rpcErr.code !== 'PGRST202') {
+      throw new Error(rpcErr.message || 'Unable to delete this food donation.');
+    }
+
+    // Fallback when delete_food_donation RPC is not yet deployed: enforce identical ownership & active assignment checks
+    const { data: listing, error: fetchErr } = await supabase
+      .from('food_listings')
+      .select('id, donor_id, status, assigned_rider_id')
+      .eq('id', listingId)
+      .maybeSingle();
+
+    if (fetchErr || !listing) {
+      throw new Error(fetchErr?.message || 'Food donation not found.');
+    }
+
+    if (listing.donor_id !== userId) {
+      throw new Error('Only the owner of this donation can delete it.');
+    }
+
+    if (!['available', 'expired', 'cancelled'].includes(listing.status)) {
+      throw new Error('Cannot delete a donation that is claimed, in progress, or completed.');
+    }
+
+    if (listing.assigned_rider_id) {
+      throw new Error('Cannot delete a donation that has an assigned rider.');
+    }
+
+    const [{ data: tasks }, { data: claims }, { data: reservations }, { data: distRows }] = await Promise.all([
+      supabase
+        .from('delivery_tasks')
+        .select('id, status')
+        .eq('food_listing_id', listingId)
+        .neq('status', 'cancelled')
+        .limit(1),
+      supabase
+        .from('ngo_claims')
+        .select('id, status')
+        .eq('food_listing_id', listingId)
+        .not('status', 'in', '(cancelled,expired)')
+        .limit(1),
+      supabase
+        .from('reservations')
+        .select('id, status')
+        .eq('food_listing_id', listingId)
+        .not('status', 'in', '(cancelled,expired)')
+        .limit(1),
+      supabase
+        .from('distribution_records')
+        .select('id')
+        .eq('food_listing_id', listingId)
+        .limit(1),
+    ]);
+
+    if (tasks && tasks.length > 0) {
+      throw new Error('Cannot delete a donation with an active or completed delivery task.');
+    }
+    if (claims && claims.length > 0) {
+      throw new Error('Cannot delete a donation that has been claimed by an NGO.');
+    }
+    if (reservations && reservations.length > 0) {
+      throw new Error('Cannot delete a donation with an active reservation.');
+    }
+    if (distRows && distRows.length > 0) {
+      throw new Error('Cannot delete a donation with completed distribution history.');
+    }
+
+    await supabase
+      .from('donations')
+      .delete()
+      .eq('food_listing_id', listingId)
+      .neq('status', 'completed');
+
+    const { data: deletedRows, error: delErr } = await supabase
+      .from('food_listings')
+      .delete()
+      .eq('id', listingId)
+      .eq('donor_id', userId)
+      .in('status', ['available', 'expired', 'cancelled'])
+      .is('assigned_rider_id', null)
+      .select('id');
+
+    if (delErr) {
+      throw new Error(delErr.message || 'Failed to delete food donation.');
+    }
+    if (!deletedRows || deletedRows.length === 0) {
+      throw new Error('This donation could no longer be deleted because its status changed.');
+    }
+
+    return true;
+  },
+
   async updateListing(listingId: string, form: Partial<CreateFoodListingForm>): Promise<FoodListing> {
     if (!isValidUUID(listingId)) throw new Error('Invalid listing ID');
     const payload: any = {

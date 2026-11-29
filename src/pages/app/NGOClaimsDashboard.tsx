@@ -708,8 +708,11 @@ export default function NGOClaimsDashboard() {
     return () => { sub.unsubscribe(); };
   }, [userId]);
 
-  const activeClaims = claims.filter(c => !['cancelled', 'expired', 'distributed'].includes(c.status));
-  const completedClaims = claims.filter(c => c.status === 'distributed');
+  const isClaimDone = (c: NgoClaim) =>
+    c.status === 'distributed' ||
+    (Boolean(c.distributionRecordId) && ['delivered', 'completed'].includes(c.deliveryStatus || c.status));
+  const activeClaims = claims.filter(c => !['cancelled', 'expired'].includes(c.status) && !isClaimDone(c));
+  const completedClaims = claims.filter(c => isClaimDone(c));
   const cancelledClaims = claims.filter(c => ['cancelled', 'expired'].includes(c.status));
   const displayClaims = tab === 'active' ? activeClaims : tab === 'completed' ? completedClaims : cancelledClaims;
 
