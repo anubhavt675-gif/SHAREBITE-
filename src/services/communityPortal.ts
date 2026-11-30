@@ -195,10 +195,44 @@ async function fetchProfileDisplayMap(ids: Array<string | null | undefined>): Pr
   return map;
 }
 
+function formatRpcError(error: any, fallback: string): string {
+  const msg = String(error?.message || '');
+  if (
+    error?.code === 'PGRST202' ||
+    error?.code === '42P01' ||
+    /schema cache|Could not find the function/i.test(msg)
+  ) {
+    return 'Database migration pending: Please run COMMUNITY_PORTAL_SUPABASE_SETUP.sql in your Supabase Dashboard -> SQL Editor to enable this feature.';
+  }
+  return msg || fallback;
+}
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 export const CommunityPortalService = {
   async getDashboardSummary(userId: string): Promise<CommunityDashboardSummary> {
     const { data, error } = await supabase.rpc('get_community_dashboard_summary', { p_user_id: userId });
     if (error || !data) {
+      let verifiedNgosCount = 0;
+      try {
+        const { count } = await supabase
+          .from('profiles')
+          .select('id', { count: 'exact', head: true })
+          .in('role', ['ngo', 'acceptor', 'receiver'])
+          .eq('is_verified', true);
+        verifiedNgosCount = Number(count || 0);
+      } catch {
+        verifiedNgosCount = 0;
+      }
+
       return {
         openRequests: 0,
         fulfilledRequests: 0,
@@ -209,7 +243,7 @@ export const CommunityPortalService = {
         reportsSubmitted: 0,
         reportsResolved: 0,
         volunteerStatus: 'not_applied',
-        verifiedNgosCount: 0,
+        verifiedNgosCount,
       };
     }
 
@@ -245,7 +279,74 @@ export const CommunityPortalService = {
     });
 
     if (error || !Array.isArray(data)) {
-      return [];
+      const { data: profileRows, error: profileErr } = await supabase
+        .from('profiles')
+        .select(
+          'id, organization_name, full_name, city, address, organization_description, bio, preferred_food_types, operating_hours, daily_capacity, service_radius_km, is_verified, verification_status, avatar_url, latitude, longitude'
+        )
+        .in('role', ['ngo', 'acceptor', 'receiver'])
+        .limit(100);
+
+      if (profileErr || !Array.isArray(profileRows)) {
+        return [];
+      }
+
+      const cityFilter = params?.city?.trim().toLowerCase() || '';
+      const queryFilter = params?.query?.trim().toLowerCase() || '';
+      const hasCoords = typeof params?.lat === 'number' && typeof params?.lng === 'number';
+      const maxRadiusKm = typeof params?.radiusKm === 'number' ? params.radiusKm : null;
+
+      return profileRows
+        .map((row: any): VerifiedNGODirectoryItem => {
+          const isVerified = Boolean(row.is_verified) || row.verification_status === 'verified';
+          const latVal = row.latitude != null ? Number(row.latitude) : null;
+          const lngVal = row.longitude != null ? Number(row.longitude) : null;
+          const distanceKm =
+            hasCoords && latVal != null && lngVal != null
+              ? haversineKm(params!.lat!, params!.lng!, latVal, lngVal)
+              : null;
+
+          return {
+            id: row.id,
+            organizationName: row.organization_name || row.full_name || 'Partner NGO',
+            fullName: row.full_name || undefined,
+            city: row.city || '',
+            address: row.address || '',
+            organizationDescription: row.organization_description || row.bio || '',
+            preferredFoodTypes: Array.isArray(row.preferred_food_types) ? row.preferred_food_types : [],
+            operatingHours: row.operating_hours || undefined,
+            dailyCapacity: row.daily_capacity ?? undefined,
+            serviceRadiusKm: row.service_radius_km ?? undefined,
+            isVerified,
+            verificationStatus: row.verification_status || (isVerified ? 'verified' : 'pending'),
+            avatarUrl: row.avatar_url || undefined,
+            latitude: latVal,
+            longitude: lngVal,
+            distanceKm,
+            activeDrivesCount: 0,
+          };
+        })
+        .filter((ngo) => {
+          if (params?.onlyVerified && !ngo.isVerified) return false;
+          if (cityFilter && !ngo.city.toLowerCase().includes(cityFilter)) return false;
+          if (
+            queryFilter &&
+            !`${ngo.organizationName} ${ngo.city} ${ngo.address} ${ngo.organizationDescription}`
+              .toLowerCase()
+              .includes(queryFilter)
+          ) {
+            return false;
+          }
+          if (maxRadiusKm != null && ngo.distanceKm != null && ngo.distanceKm > maxRadiusKm) {
+            return false;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          if (a.isVerified !== b.isVerified) return a.isVerified ? -1 : 1;
+          if (a.distanceKm != null && b.distanceKm != null) return a.distanceKm - b.distanceKm;
+          return a.organizationName.localeCompare(b.organizationName);
+        });
     }
 
     return data.map((row: any) => ({
@@ -330,7 +431,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Unable to submit food support request.');
+      throw new Error(formatRpcError(error, 'Unable to submit food support request.'));
     }
     return mapRequestRow(data);
   },
@@ -350,7 +451,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || `Unable to ${action} support request.`);
+      throw new Error(formatRpcError(error, `Unable to ${action} support request.`));
     }
     return mapRequestRow(data);
   },
@@ -375,7 +476,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Failed to update support request status.');
+      throw new Error(formatRpcError(error, 'Failed to update support request status.'));
     }
     return mapRequestRow(data);
   },
@@ -468,7 +569,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Unable to publish food drive event.');
+      throw new Error(formatRpcError(error, 'Unable to publish food drive event.'));
     }
     return mapDriveRow(data);
   },
@@ -491,7 +592,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Could not register for this food drive.');
+      throw new Error(formatRpcError(error, 'Could not register for this food drive.'));
     }
     return mapRegistrationRow(data);
   },
@@ -502,7 +603,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Could not cancel registration.');
+      throw new Error(formatRpcError(error, 'Could not cancel registration.'));
     }
     return mapRegistrationRow(data);
   },
@@ -512,7 +613,7 @@ export const CommunityPortalService = {
       .from('food_drive_registrations')
       .update({ reminder_enabled: enabled })
       .eq('id', registrationId);
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(formatRpcError(error, 'Unable to update reminder preference.'));
   },
 
   async ngoMarkDriveAttendance(registrationId: string, status: 'attended' | 'no_show' | 'registered', hours = 2): Promise<void> {
@@ -521,7 +622,7 @@ export const CommunityPortalService = {
       p_status: status,
       p_hours: hours,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(formatRpcError(error, 'Unable to update attendance.'));
   },
 
   async getMyVolunteerState(userId: string): Promise<{
@@ -610,7 +711,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Unable to submit volunteer application.');
+      throw new Error(formatRpcError(error, 'Unable to submit volunteer application.'));
     }
     return mapVolunteerAppRow(data);
   },
@@ -628,7 +729,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Unable to update volunteer application.');
+      throw new Error(formatRpcError(error, 'Unable to update volunteer application.'));
     }
     return mapVolunteerAppRow(data);
   },
@@ -647,7 +748,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Unable to verify volunteer hours.');
+      throw new Error(formatRpcError(error, 'Unable to verify volunteer hours.'));
     }
     return mapActivityRow(data);
   },
@@ -734,7 +835,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Unable to submit food waste report.');
+      throw new Error(formatRpcError(error, 'Unable to submit food waste report.'));
     }
     return mapWasteReportRow(data);
   },
@@ -751,7 +852,7 @@ export const CommunityPortalService = {
     });
 
     if (error || !data) {
-      throw new Error(error?.message || 'Unable to update report status.');
+      throw new Error(formatRpcError(error, 'Unable to update report status.'));
     }
     return mapWasteReportRow(data);
   },
@@ -791,7 +892,7 @@ export const CommunityPortalService = {
       p_support_request_id: supportRequestId || null,
     });
     if (error || !data) {
-      throw new Error(error?.message || 'Unable to start conversation with NGO.');
+      throw new Error(formatRpcError(error, 'Unable to start conversation with NGO.'));
     }
     return data as string;
   },
@@ -808,7 +909,7 @@ export const CommunityPortalService = {
       p_action_type: actionType,
       p_reason: reason,
     });
-    if (error) throw new Error(error.message || 'Could not submit safety report.');
+    if (error) throw new Error(formatRpcError(error, 'Could not submit safety report.'));
   },
 
   async updateAccountPreferences(
