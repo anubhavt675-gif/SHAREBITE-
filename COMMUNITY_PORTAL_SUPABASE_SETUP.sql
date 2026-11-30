@@ -74,6 +74,20 @@ end;
 $$;
 grant execute on function public.is_auth_ngo_or_admin() to authenticated;
 
+-- Prerequisite trigger helper & profile columns
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+alter table public.profiles
+  add column if not exists total_rescues integer not null default 0,
+  add column if not exists oauth_role_initialized boolean not null default false;
+
 -- Safe One-Time Initial OAuth Role Assignment (for fresh Google OAuth signups only)
 create or replace function public.prevent_profile_privilege_escalation()
 returns trigger
@@ -144,6 +158,7 @@ begin
 
   if nullif(trim(coalesce(v_meta->>'role', '')), '') is not null
      or v_created_at < now() - interval '10 minutes'
+     or exists (select 1 from public.profiles where id = v_uid and coalesce(oauth_role_initialized, false) = true)
      or exists (select 1 from public.food_listings where donor_id = v_uid)
      or exists (select 1 from public.ngo_claims where ngo_id = v_uid)
      or exists (select 1 from public.delivery_tasks where donor_id = v_uid or ngo_id = v_uid)
@@ -156,13 +171,10 @@ begin
 
   update public.profiles
   set role = v_safe_role::public.user_role,
+      oauth_role_initialized = true,
       updated_at = now()
   where id = v_uid
   returning * into v_profile;
-
-  update auth.users
-  set raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || jsonb_build_object('role', v_safe_role)
-  where id = v_uid;
 
   if v_safe_role = 'rider' then
     insert into public.riders (user_id, name, phone, is_online, is_available, id_verified)
@@ -386,7 +398,8 @@ create table if not exists public.community_volunteer_applications (
 );
 
 create index if not exists idx_cva_user_status on public.community_volunteer_applications(user_id, status, created_at desc);
-create index if not exists idx_cva_ngo_status on public.community_volunteer_applications(coalesce(assigned_ngo_id, preferred_ngo_id), status, created_at desc);
+create index if not exists idx_cva_assigned_ngo_status on public.community_volunteer_applications(assigned_ngo_id, status, created_at desc);
+create index if not exists idx_cva_preferred_ngo_status on public.community_volunteer_applications(preferred_ngo_id, status, created_at desc);
 
 drop trigger if exists trg_cva_updated_at on public.community_volunteer_applications;
 create trigger trg_cva_updated_at
@@ -604,36 +617,41 @@ $$;
 grant execute on function public.can_access_conversation(uuid) to authenticated;
 
 -- ─── 9. Storage Bucket & Strict Privacy Policies (waste-report-images) ────────
-insert into storage.buckets (id, name, public)
-values ('waste-report-images', 'waste-report-images', false)
-on conflict (id) do nothing;
+do $$
+begin
+  insert into storage.buckets (id, name, public)
+  values ('waste-report-images', 'waste-report-images', false)
+  on conflict (id) do nothing;
 
-drop policy if exists "waste_img_owner_insert" on storage.objects;
-create policy "waste_img_owner_insert" on storage.objects
-  for insert to authenticated
-  with check (
-    bucket_id = 'waste-report-images'
-    and split_part(name, '/', 1) = auth.uid()::text
-  );
+  drop policy if exists "waste_img_owner_insert" on storage.objects;
+  create policy "waste_img_owner_insert" on storage.objects
+    for insert to authenticated
+    with check (
+      bucket_id = 'waste-report-images'
+      and split_part(name, '/', 1) = auth.uid()::text
+    );
 
-drop policy if exists "waste_img_authorized_select" on storage.objects;
-create policy "waste_img_authorized_select" on storage.objects
-  for select to authenticated
-  using (
-    bucket_id = 'waste-report-images'
-    and (
-      split_part(name, '/', 1) = auth.uid()::text
-      or public.is_auth_ngo_or_admin()
-    )
-  );
+  drop policy if exists "waste_img_authorized_select" on storage.objects;
+  create policy "waste_img_authorized_select" on storage.objects
+    for select to authenticated
+    using (
+      bucket_id = 'waste-report-images'
+      and (
+        split_part(name, '/', 1) = auth.uid()::text
+        or public.is_auth_ngo_or_admin()
+      )
+    );
 
-drop policy if exists "waste_img_owner_delete" on storage.objects;
-create policy "waste_img_owner_delete" on storage.objects
-  for delete to authenticated
-  using (
-    bucket_id = 'waste-report-images'
-    and split_part(name, '/', 1) = auth.uid()::text
-  );
+  drop policy if exists "waste_img_owner_delete" on storage.objects;
+  create policy "waste_img_owner_delete" on storage.objects
+    for delete to authenticated
+    using (
+      bucket_id = 'waste-report-images'
+      and split_part(name, '/', 1) = auth.uid()::text
+    );
+exception when others then
+  null;
+end $$;
 
 -- ─── 10. Strict Row Level Security Policies ───────────────────────────────────
 alter table public.community_food_requests enable row level security;
@@ -2154,6 +2172,8 @@ $$;
 grant execute on function public.get_community_dashboard_summary(uuid) to authenticated;
 
 -- Privacy-Safe Public Directory of ShareBite Registered NGOs (Respects Verification)
+drop function if exists public.get_verified_ngos_directory(text, text, boolean, double precision, double precision, double precision);
+
 create or replace function public.get_verified_ngos_directory(
   p_query text default null,
   p_city text default null,
@@ -2188,50 +2208,49 @@ stable as $$
   with base as (
     select
       p.id,
-      coalesce(nullif(p.organization_name, ''), pt.organization_name, p.full_name, 'Partner NGO') as organization_name,
-      p.full_name,
-      coalesce(p.city, pt.city, '') as city,
-      coalesce(p.address, pt.address, '') as address,
-      coalesce(p.organization_description, pt.description, p.bio, '') as organization_description,
-      p.preferred_food_types,
-      p.operating_hours,
-      p.daily_capacity,
-      p.service_radius_km,
-      (coalesce(p.is_verified, false) or p.verification_status = 'verified' or coalesce(pt.is_verified, false)) as is_verified,
-      coalesce(p.verification_status, 'pending') as verification_status,
-      coalesce(p.avatar_url, pt.logo_url) as avatar_url,
-      coalesce(p.latitude, pt.latitude) as latitude,
-      coalesce(p.longitude, pt.longitude) as longitude,
+      coalesce(nullif(p.organization_name, ''), nullif(p.full_name, ''), 'Partner NGO')::text as organization_name,
+      p.full_name::text as full_name,
+      coalesce(p.city, '')::text as city,
+      coalesce(p.address, '')::text as address,
+      coalesce(p.organization_description, p.bio, '')::text as organization_description,
+      p.preferred_food_types::text[] as preferred_food_types,
+      p.operating_hours::text as operating_hours,
+      p.daily_capacity::integer as daily_capacity,
+      p.service_radius_km::double precision as service_radius_km,
+      (coalesce(p.is_verified, false) or p.verification_status = 'verified')::boolean as is_verified,
+      coalesce(p.verification_status, 'pending')::text as verification_status,
+      p.avatar_url::text as avatar_url,
+      p.latitude::double precision as latitude,
+      p.longitude::double precision as longitude,
       case
         when p_lat is not null and p_lng is not null
-         and coalesce(p.latitude, pt.latitude) is not null
-         and coalesce(p.longitude, pt.longitude) is not null
+         and p.latitude is not null
+         and p.longitude is not null
         then (
           6371.0 * acos(
             least(1.0, greatest(-1.0,
-              cos(radians(p_lat)) * cos(radians(coalesce(p.latitude, pt.latitude)))
-              * cos(radians(coalesce(p.longitude, pt.longitude)) - radians(p_lng))
-              + sin(radians(p_lat)) * sin(radians(coalesce(p.latitude, pt.latitude)))
+              cos(radians(p_lat)) * cos(radians(p.latitude::double precision))
+              * cos(radians(p.longitude::double precision) - radians(p_lng))
+              + sin(radians(p_lat)) * sin(radians(p.latitude::double precision))
             ))
           )
-        )
-        else null
+        )::double precision
+        else null::double precision
       end as distance_km,
       (
-        select count(*)
+        select count(*)::bigint
         from public.food_drive_events fde
         where fde.ngo_id = p.id and fde.status in ('upcoming', 'ongoing')
       ) as active_drives_count
     from public.profiles p
-    left join public.partners pt on pt.profile_id = p.id
     where p.role in ('ngo', 'acceptor', 'receiver')
-      and (not p_only_verified or coalesce(p.is_verified, false) = true or p.verification_status = 'verified' or coalesce(pt.is_verified, false) = true)
-      and (nullif(trim(coalesce(p_city, '')), '') is null or lower(coalesce(p.city, pt.city, '')) like '%' || lower(trim(p_city)) || '%')
+      and (not p_only_verified or coalesce(p.is_verified, false) = true or p.verification_status = 'verified')
+      and (nullif(trim(coalesce(p_city, '')), '') is null or lower(coalesce(p.city, '')) like '%' || lower(trim(p_city)) || '%')
       and (
         nullif(trim(coalesce(p_query, '')), '') is null
-        or lower(coalesce(p.organization_name, pt.organization_name, p.full_name, '')) like '%' || lower(trim(p_query)) || '%'
-        or lower(coalesce(p.city, pt.city, '')) like '%' || lower(trim(p_query)) || '%'
-        or lower(coalesce(p.address, pt.address, '')) like '%' || lower(trim(p_query)) || '%'
+        or lower(coalesce(p.organization_name, p.full_name, '')) like '%' || lower(trim(p_query)) || '%'
+        or lower(coalesce(p.city, '')) like '%' || lower(trim(p_query)) || '%'
+        or lower(coalesce(p.address, '')) like '%' || lower(trim(p_query)) || '%'
       )
   )
   select *
