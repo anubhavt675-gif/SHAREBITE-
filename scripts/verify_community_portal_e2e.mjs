@@ -307,7 +307,11 @@ function createCommunityBackend() {
         };
       }
 
-      if (rpc === 'get_verified_ngos_directory') {
+      if (
+        rpc === 'get_verified_ngos_directory' ||
+        rpc === 'search_nearby_registered_ngos' ||
+        rpc === 'search_registered_ngos'
+      ) {
         let list = Object.values(profiles).filter((p) => p.role === 'ngo');
         if (body.p_only_verified) list = list.filter((p) => p.is_verified);
         if (body.p_city) list = list.filter((p) => (p.city || '').toLowerCase().includes(body.p_city.toLowerCase()));
@@ -329,6 +333,7 @@ function createCommunityBackend() {
             daily_capacity: p.daily_capacity,
             service_radius_km: 15,
             is_verified: p.is_verified,
+            is_available: p.is_available !== false,
             verification_status: p.verification_status,
             latitude: p.latitude,
             longitude: p.longitude,
@@ -708,6 +713,27 @@ async function openContext(browser, backend, profile) {
       });
       return;
     }
+    if (url.includes('/api/ngo-search')) {
+      req.respond({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ngos: [], apiConfigured: false, source: 'google_places' }),
+      });
+      return;
+    }
+    if (url.includes('nominatim.openstreetmap.org')) {
+      req.respond({
+        status: 200,
+        headers: { 'access-control-allow-origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify([]),
+      });
+      return;
+    }
+    if (url.includes('maps.googleapis.com')) {
+      req.abort('failed');
+      return;
+    }
     req.continue();
   });
 
@@ -843,12 +869,26 @@ async function openContext(browser, backend, profile) {
       reqListText.includes('Sector 57 Park Lane')
     );
 
-    // 4. Nearby NGO Directory
+    // 4. Nearby NGO Directory + Integrated Map
     await commPage.goto(`${baseUrl}/community/find-ngos`, { waitUntil: 'networkidle0' });
-    await sleep(500);
+    await sleep(600);
     const ngoDirText = await commPage.evaluate(() => document.body.innerText);
-    check(8, 'Find NGOs lists real ShareBite Verified NGO from Supabase',
-      ngoDirText.includes('Seva Annadan Foundation') && ngoDirText.includes('Verified NGO')
+    const hasIntegratedMap = Boolean(await commPage.$('[data-testid="integrated-ngo-map"]'));
+    const hasMapLegend = Boolean(await commPage.$('[data-testid="ngo-map-legend"]'));
+    const hasSupportAction = Boolean(await commPage.$('[data-testid="ngo-request-support-btn"]'));
+    const radiusOptions = await commPage.evaluate(() =>
+      Array.from(document.querySelectorAll('#ngo-radius-select option')).map((o) => o.textContent)
+    );
+    check(8, 'Find NGOs renders real ShareBite Verified NGO, integrated map, radius filters & support action',
+      ngoDirText.includes('Seva Annadan Foundation') &&
+      ngoDirText.includes('Verified NGO') &&
+      hasIntegratedMap &&
+      hasMapLegend &&
+      hasSupportAction &&
+      radiusOptions.includes('Within 5 km') &&
+      radiusOptions.includes('Within 10 km') &&
+      radiusOptions.includes('Within 25 km') &&
+      radiusOptions.includes('Within 50 km')
     );
 
     // 5. Food Drives registration & atomic capacity enforcement

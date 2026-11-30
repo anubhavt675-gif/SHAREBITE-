@@ -444,6 +444,12 @@ export interface IndiaNGO {
   googleMapsUri?: string;
   businessStatus?: string;
   sharebiteProfileId?: string;
+  isAvailable?: boolean;
+  isShareBiteVerified?: boolean;
+  activeDrivesCount?: number;
+  dailyCapacity?: number;
+  serviceRadiusKm?: number;
+  preferredFoodTypes?: string[];
   lastVerifiedAt?: string;
   createdAt?: string;
   updatedAt?: string;

@@ -4,60 +4,30 @@ import {
   Filter, X, ChevronDown, SlidersHorizontal, Building2,
   ExternalLink, Loader2, RotateCcw, Map, List, AlertCircle,
   CheckCircle2, Info, ShieldCheck, Crosshair, Eye, ArrowRight,
-  AlertTriangle, WifiOff,
+  AlertTriangle, WifiOff, HeartHandshake, MessageSquare, Clock,
 } from 'lucide-react';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
-import { divIcon } from 'leaflet';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Navbar from '../../components/layout/Navbar';
 import Footer from '../../components/layout/Footer';
+import IntegratedNGOMap from '../../components/map/IntegratedNGOMap';
+import { useAuth } from '../../context/AuthContext';
+import { normalizeRole } from '../../services/auth';
+import { CommunityPortalService } from '../../services/communityPortal';
 import {
   NGODiscoveryService,
   type NGOSearchParams,
 } from '../../services/ngoDiscovery';
 import type { IndiaNGO, NGOCategory } from '../../types';
 import styles from './NGODiscoveryPage.module.css';
-import 'leaflet/dist/leaflet.css';
-import '../../styles/leaflet-fix.css';
-
-// ─── Map Helpers ──────────────────────────────────────────────────────────────
-
-function createNGOMarker(ngo: IndiaNGO, selected: boolean) {
-  const isRegistered = ngo.listingType === 'sharebite_registered';
-  const color = isRegistered ? '#2E7D32' : '#BF5B27';
-  const scale = selected ? 'scale(1.22)' : 'scale(1)';
-  return divIcon({
-    className: '',
-    html: `<div style="width:32px;height:32px;background:${color};border-radius:50% 50% 50% 0;transform:rotate(-45deg) ${scale};border:2.5px solid #fff;box-shadow:0 4px 12px ${color}66;display:flex;align-items:center;justify-content:center;transition:transform 0.2s"><svg style="transform:rotate(45deg);width:14px;height:14px" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></div>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 32],
-    popupAnchor: [0, -32],
-  });
-}
-
-function createUserMarker() {
-  return divIcon({
-    className: '',
-    html: `<div style="width:20px;height:20px;background:#2563eb;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,0.2),0 4px 12px rgba(0,0,0,0.2)"></div>`,
-    iconSize: [20, 20],
-    iconAnchor: [10, 10],
-  });
-}
-
-function MapFlyTo({ coords, zoom = 14 }: { coords: [number, number] | null; zoom?: number }) {
-  const map = useMap();
-  useEffect(() => {
-    if (coords) {
-      map.flyTo(coords, zoom, { duration: 0.7 });
-    }
-  }, [coords, zoom, map]);
-  return null;
-}
 
 // ─── Truthful Listing & Registration Badges ───────────────────────────────────
 
 function ListingStatusBadges({ ngo }: { ngo: IndiaNGO }) {
   const isRegistered = ngo.listingType === 'sharebite_registered';
+  const isAvailable = ngo.isAvailable !== false;
+  const isShareBiteVerified =
+    isRegistered &&
+    (ngo.isShareBiteVerified === true || ngo.verificationStatus === 'sharebite_verified');
 
   return (
     <div className={styles.cardStatusRow}>
@@ -78,6 +48,26 @@ function ListingStatusBadges({ ngo }: { ngo: IndiaNGO }) {
         >
           <Globe size={11} />
           External NGO Listing
+        </span>
+      )}
+
+      {isShareBiteVerified && (
+        <span
+          className={styles.badge}
+          style={{ color: '#194D3A', background: '#EAF4EC', border: '1px solid #CCE3D2' }}
+          data-testid="badge-sharebite-verified"
+        >
+          <ShieldCheck size={11} />
+          Verified NGO
+        </span>
+      )}
+
+      {isRegistered && !isAvailable && (
+        <span
+          className={styles.badge}
+          style={{ color: '#4B5563', background: '#F3F4F6', border: '1px solid #D1D5DB' }}
+        >
+          Currently Unavailable
         </span>
       )}
 
@@ -103,16 +93,29 @@ function NGOCard({
   onSelect,
   onViewDetails,
   onViewLocation,
+  onRequestSupport,
+  onChatNgo,
+  chatBusy,
+  showChat,
 }: {
   ngo: IndiaNGO;
   selected: boolean;
   onSelect: () => void;
   onViewDetails: () => void;
   onViewLocation: () => void;
+  onRequestSupport: () => void;
+  onChatNgo?: () => void;
+  chatBusy?: boolean;
+  showChat?: boolean;
 }) {
   const catLabels = NGODiscoveryService.NGO_CATEGORIES
     .filter((c) => ngo.categories.includes(c.value))
     .slice(0, 3);
+
+  const canRequestSupport =
+    ngo.listingType === 'sharebite_registered' &&
+    ngo.isAvailable !== false &&
+    Boolean(ngo.sharebiteProfileId);
 
   const locationLine = [ngo.address, ngo.city, ngo.state, ngo.pincode]
     .filter(Boolean)
@@ -176,9 +179,15 @@ function NGOCard({
           </div>
         )}
         {ngo.distanceKm != null && (
-          <div className={styles.infoRow}>
+          <div className={styles.infoRow} style={{ color: '#194D3A', fontWeight: 700 }}>
             <Navigation size={13} />
-            <span>{ngo.distanceKm} km from your location</span>
+            <span>{ngo.distanceKm} km from selected location</span>
+          </div>
+        )}
+        {ngo.operatingHours && (
+          <div className={styles.infoRow}>
+            <Clock size={13} />
+            <span>{ngo.operatingHours}</span>
           </div>
         )}
         {ngo.phone && (
@@ -229,7 +238,7 @@ function NGOCard({
           })}`}
       </div>
 
-      {/* Functional actions — strictly View Details, Visit Website, View Location */}
+      {/* Functional actions */}
       <div className={styles.cardActions}>
         <button
           type="button"
@@ -243,6 +252,36 @@ function NGOCard({
           <Eye size={14} />
           View Details
         </button>
+
+        {canRequestSupport && (
+          <button
+            type="button"
+            className={`${styles.actionBtn} ${styles.actionBtnSupport}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRequestSupport();
+            }}
+            data-testid="ngo-request-support-btn"
+          >
+            <HeartHandshake size={14} />
+            Request Food Support
+          </button>
+        )}
+
+        {showChat && canRequestSupport && onChatNgo && (
+          <button
+            type="button"
+            className={styles.actionBtn}
+            onClick={(e) => {
+              e.stopPropagation();
+              onChatNgo();
+            }}
+            disabled={chatBusy}
+          >
+            <MessageSquare size={14} />
+            {chatBusy ? 'Opening...' : 'Chat'}
+          </button>
+        )}
 
         {ngo.website && (
           <a
@@ -269,7 +308,7 @@ function NGOCard({
             data-testid="ngo-view-location-btn"
           >
             <MapPin size={14} />
-            View Location
+            View on Map
           </button>
         )}
       </div>
@@ -297,12 +336,11 @@ function NGOSkeleton() {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 const RADII = [
+  { label: 'Within 5 km', value: 5 },
+  { label: 'Within 10 km', value: 10 },
+  { label: 'Within 25 km', value: 25 },
+  { label: 'Within 50 km', value: 50 },
   { label: 'All India', value: 9999 },
-  { label: '5 km', value: 5 },
-  { label: '10 km', value: 10 },
-  { label: '25 km', value: 25 },
-  { label: '50 km', value: 50 },
-  { label: '100 km', value: 100 },
 ];
 
 const QUICK_SEARCH_CHIPS = [
@@ -314,13 +352,16 @@ const QUICK_SEARCH_CHIPS = [
   '122003',
 ];
 
-const INITIAL_PAGE_SIZE = 10;
+const INITIAL_PAGE_SIZE = 12;
 
 export default function NGODiscoveryPage({
   embeddedInShell = false,
+  portalMode = 'public',
 }: {
   embeddedInShell?: boolean;
+  portalMode?: 'public' | 'donor' | 'community';
 }) {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -332,17 +373,21 @@ export default function NGODiscoveryPage({
   const [activeQuery, setActiveQuery] = useState(urlQuery);
   const [selectedState, setSelectedState] = useState(searchParams.get('state') || '');
   const [selectedCity, setSelectedCity] = useState(searchParams.get('city') || '');
+  const [pincodeFilter, setPincodeFilter] = useState(searchParams.get('pincode') || '');
   const [selectedCategories, setSelectedCategories] = useState<NGOCategory[]>([]);
-  const [radiusKm, setRadiusKm] = useState<number>(urlNearby ? 25 : 9999);
+  const [radiusKm, setRadiusKm] = useState<number>(urlNearby ? 10 : 9999);
   const [onlyShareBiteRegistered, setOnlyShareBiteRegistered] = useState(false);
+  const [onlyVerifiedShareBite, setOnlyVerifiedShareBite] = useState(false);
+  const [onlyFoodAssistance, setOnlyFoodAssistance] = useState(false);
   const [onlyGovVerified, setOnlyGovVerified] = useState(false);
   const [sortBy, setSortBy] = useState<'relevance' | 'nearest' | 'name'>('relevance');
   const [showFilters, setShowFilters] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
 
-  // Location permission state (explicit user opt-in only)
+  // Location & map area state (never persisted unnecessarily)
   const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [searchCoords, setSearchCoords] = useState<{ lat: number; lng: number; city: string } | null>(null);
+  const [areaSearchCoords, setAreaSearchCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [locPermission, setLocPermission] = useState<'idle' | 'requesting' | 'granted' | 'denied' | 'unsupported'>('idle');
   const [locStatusMessage, setLocStatusMessage] = useState<string | null>(null);
 
@@ -356,14 +401,17 @@ export default function NGODiscoveryPage({
   const [sources, setSources] = useState<string[]>([]);
   const [googleAttribution, setGoogleAttribution] = useState(false);
   const [quotaNotice, setQuotaNotice] = useState<string | null>(null);
+  const [googleApiWarning, setGoogleApiWarning] = useState<string | null>(null);
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [chatBusyId, setChatBusyId] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mapSectionRef = useRef<HTMLDivElement>(null);
 
-  // Keep local state in sync when URL query changes (e.g., from Navbar search)
+  // Keep local state in sync when URL query changes
   useEffect(() => {
     setSearchInput(urlQuery);
     setActiveQuery(urlQuery);
@@ -371,7 +419,18 @@ export default function NGODiscoveryPage({
     setSelectedId(null);
   }, [urlQuery]);
 
-  // Explicit geolocation permission request
+  // Debounce typed search query cleanly (320ms) without full-page refresh
+  useEffect(() => {
+    if (typingDebounceRef.current) clearTimeout(typingDebounceRef.current);
+    typingDebounceRef.current = setTimeout(() => {
+      setActiveQuery(searchInput.trim());
+    }, 320);
+    return () => {
+      if (typingDebounceRef.current) clearTimeout(typingDebounceRef.current);
+    };
+  }, [searchInput]);
+
+  // Explicit geolocation permission request (defaults to 10 km radius on success)
   const requestUserLocation = useCallback(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       setLocPermission('unsupported');
@@ -388,52 +447,62 @@ export default function NGODiscoveryPage({
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
         });
+        setAreaSearchCoords(null);
         setLocPermission('granted');
-        setLocStatusMessage('Location enabled — distances calculated from your current position.');
+        setLocStatusMessage('Location active — showing NGOs within your selected radius (default 10 km).');
         setSortBy('nearest');
-        if (radiusKm === 9999) {
-          setRadiusKm(50);
-        }
+        setRadiusKm((prev) => (prev === 9999 ? 10 : prev));
       },
       (err) => {
         setLocPermission('denied');
         if (err.code === err.PERMISSION_DENIED) {
           setLocStatusMessage(
-            'Location permission was denied. You can still search NGOs across India by city, state, district, or PIN code.'
+            'Location permission was denied. Enter your city, locality, or 6-digit pincode to discover NGOs.'
           );
+          setShowFilters(true);
         } else {
           setLocStatusMessage(
-            'Could not determine your location. Please enter a city, state, or PIN code to search.'
+            'Could not determine your location. Enter a city, state, or pincode to search.'
           );
         }
       },
       { enableHighAccuracy: false, timeout: 8000, maximumAge: 300_000 }
     );
-  }, [radiusKm]);
+  }, []);
 
-  // If user clicked "Nearby NGOs near me" from Navbar dropdown
+  // Auto-detect on explicit ?nearby=1 OR when Community Member opens Find NGOs initially
   useEffect(() => {
-    if (urlNearby && locPermission === 'idle') {
-      requestUserLocation();
+    if ((urlNearby || portalMode === 'community') && locPermission === 'idle') {
+      if (urlNearby) {
+        requestUserLocation();
+      } else if (user?.location?.city && !selectedCity && !urlQuery) {
+        setSelectedCity(user.location.city);
+      }
     }
-  }, [urlNearby, locPermission, requestUserLocation]);
+  }, [urlNearby, portalMode, locPermission, requestUserLocation, user?.location?.city, selectedCity, urlQuery]);
 
-  const effectiveCoords = searchCoords
+  const effectiveCoords = areaSearchCoords
+    ? areaSearchCoords
+    : searchCoords
     ? { lat: searchCoords.lat, lng: searchCoords.lng }
     : userCoords
     ? { lat: userCoords.latitude, lng: userCoords.longitude }
     : null;
 
-  // Geocode query when it contains a city/state/PIN so map centers properly
+  // Geocode query / city / pincode so map centers & distance calculations work accurately
   useEffect(() => {
+    const cleanPin = pincodeFilter.trim();
+    const cleanCity = selectedCity.trim();
     const q = activeQuery.trim();
-    if (!q) {
-      setSearchCoords(null);
-      return;
-    }
-
     const parsed = NGODiscoveryService.parseIndiaQuery(q);
-    const geoTarget = parsed.detectedPincode || parsed.detectedCity || parsed.detectedState;
+    const geoTarget =
+      (/^[1-9]\d{5}$/.test(cleanPin) ? cleanPin : '') ||
+      parsed.detectedPincode ||
+      cleanCity ||
+      parsed.detectedCity ||
+      parsed.detectedState ||
+      selectedState;
+
     if (!geoTarget) {
       setSearchCoords(null);
       return;
@@ -452,7 +521,7 @@ export default function NGODiscoveryPage({
       });
 
     return () => controller.abort();
-  }, [activeQuery]);
+  }, [activeQuery, selectedCity, selectedState, pincodeFilter]);
 
   // Main debounced hybrid search runner with AbortController
   const runSearch = useCallback(
@@ -467,18 +536,28 @@ export default function NGODiscoveryPage({
       else setLoading(true);
 
       setNetworkError(null);
-      if (!append) setQuotaNotice(null);
+      if (!append) {
+        setQuotaNotice(null);
+        setGoogleApiWarning(null);
+      }
+
+      const refLat = areaSearchCoords?.lat ?? searchCoords?.lat ?? userCoords?.latitude;
+      const refLng = areaSearchCoords?.lng ?? searchCoords?.lng ?? userCoords?.longitude;
 
       const params: NGOSearchParams = {
         query: activeQuery || undefined,
         state: selectedState || undefined,
         city: selectedCity || undefined,
+        pincode: pincodeFilter.trim() || undefined,
         categories: selectedCategories.length > 0 ? selectedCategories : undefined,
-        lat: userCoords?.latitude ?? searchCoords?.lat,
-        lng: userCoords?.longitude ?? searchCoords?.lng,
+        lat: refLat,
+        lng: refLng,
         radiusKm,
         onlyShareBiteRegistered,
+        onlyVerifiedShareBite,
+        onlyFoodAssistance,
         onlyGovVerified,
+        strictRadius: Boolean(userCoords || areaSearchCoords),
         sortBy,
         ...override,
       };
@@ -501,6 +580,7 @@ export default function NGODiscoveryPage({
         setNextPageToken(res.nextPageToken);
         setGoogleAttribution(res.googleAttribution);
         setQuotaNotice(res.quotaExceeded ? res.quotaMessage || 'API search quota reached.' : null);
+        setGoogleApiWarning(res.googleApiWarning || null);
         setNetworkError(res.networkError ? res.networkMessage || 'Network error while searching.' : null);
       } catch (err: any) {
         if (err?.name !== 'AbortError') {
@@ -517,13 +597,18 @@ export default function NGODiscoveryPage({
       activeQuery,
       selectedState,
       selectedCity,
+      pincodeFilter,
       selectedCategories,
       userCoords?.latitude,
       userCoords?.longitude,
       searchCoords?.lat,
       searchCoords?.lng,
+      areaSearchCoords?.lat,
+      areaSearchCoords?.lng,
       radiusKm,
       onlyShareBiteRegistered,
+      onlyVerifiedShareBite,
+      onlyFoodAssistance,
       onlyGovVerified,
       sortBy,
     ]
@@ -533,14 +618,24 @@ export default function NGODiscoveryPage({
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
       runSearch();
-    }, 260);
+    }, 60);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [runSearch]);
 
+  // Live Realtime updates for registered NGO availability / verification changes
+  useEffect(() => {
+    const unsubscribe = NGODiscoveryService.subscribeToRegisteredNGOUpdates(() => {
+      void runSearch();
+    });
+    return () => unsubscribe();
+  }, [runSearch]);
+
   const handleSubmitSearch = (overrideQuery?: string) => {
     const q = (overrideQuery !== undefined ? overrideQuery : searchInput).trim();
+    if (typingDebounceRef.current) clearTimeout(typingDebounceRef.current);
+    setAreaSearchCoords(null);
     setSearchInput(q);
     setActiveQuery(q);
     if (q) {
@@ -550,6 +645,15 @@ export default function NGODiscoveryPage({
       setSearchParams({});
     }
   };
+
+  const handleSearchThisArea = useCallback((lat: number, lng: number, areaRadiusKm: number) => {
+    setAreaSearchCoords({ lat, lng });
+    setSelectedCity('');
+    setSelectedState('');
+    setPincodeFilter('');
+    setRadiusKm(areaRadiusKm);
+    setSortBy('nearest');
+  }, []);
 
   const handleLoadMore = async () => {
     if (visibleCount < ngos.length) {
@@ -567,12 +671,16 @@ export default function NGODiscoveryPage({
     setActiveQuery('');
     setSelectedState('');
     setSelectedCity('');
+    setPincodeFilter('');
     setSelectedCategories([]);
     setRadiusKm(9999);
     setOnlyShareBiteRegistered(false);
+    setOnlyVerifiedShareBite(false);
+    setOnlyFoodAssistance(false);
     setOnlyGovVerified(false);
     setSortBy('relevance');
     setSearchCoords(null);
+    setAreaSearchCoords(null);
     setSearchParams({});
   };
 
@@ -585,31 +693,19 @@ export default function NGODiscoveryPage({
   const isFilterActive = Boolean(
     selectedState ||
       selectedCity ||
+      pincodeFilter.trim() ||
       selectedCategories.length > 0 ||
       radiusKm !== 9999 ||
       onlyShareBiteRegistered ||
+      onlyVerifiedShareBite ||
+      onlyFoodAssistance ||
       onlyGovVerified ||
+      areaSearchCoords ||
       sortBy !== 'relevance'
   );
 
   const visibleNGOs = ngos.slice(0, visibleCount);
   const canLoadMore = visibleCount < ngos.length || Boolean(nextPageToken);
-
-  const selectedNGO = ngos.find((n) => n.id === selectedId);
-  const firstMappedNGO = ngos.find((n) => n.latitude != null && n.longitude != null);
-
-  const mapCenter: [number, number] = effectiveCoords
-    ? [effectiveCoords.lat, effectiveCoords.lng]
-    : firstMappedNGO?.latitude != null && firstMappedNGO?.longitude != null
-    ? [firstMappedNGO.latitude, firstMappedNGO.longitude]
-    : [22.5937, 78.9629];
-
-  const flyToCoord: [number, number] | null =
-    selectedNGO?.latitude != null && selectedNGO?.longitude != null
-      ? [selectedNGO.latitude, selectedNGO.longitude]
-      : effectiveCoords
-      ? [effectiveCoords.lat, effectiveCoords.lng]
-      : null;
 
   const detailsBasePath = embeddedInShell ? '/ngos' : '/ngo-search';
 
@@ -619,12 +715,74 @@ export default function NGODiscoveryPage({
     });
   };
 
+  const handleRequestSupport = (ngo: IndiaNGO) => {
+    if (!ngo.sharebiteProfileId) return;
+    const role = normalizeRole(user?.role);
+    if (role === 'community' || role === 'admin') {
+      navigate(`/community/request-food?ngoId=${encodeURIComponent(ngo.sharebiteProfileId)}`);
+    } else {
+      navigate('/login/community');
+    }
+  };
+
+  const handleChatNgo = async (ngo: IndiaNGO) => {
+    if (!ngo.sharebiteProfileId) return;
+    setChatBusyId(ngo.id);
+    try {
+      const convId = await CommunityPortalService.openSupportConversation(ngo.sharebiteProfileId);
+      navigate(`/chat/${convId}`);
+    } catch (err: any) {
+      setNetworkError(err?.message || 'Unable to open chat with NGO.');
+    } finally {
+      setChatBusyId(null);
+    }
+  };
+
+  const handleSelectFromMap = useCallback(
+    (ngo: IndiaNGO | null) => {
+      if (!ngo) {
+        setSelectedId(null);
+        return;
+      }
+      setSelectedId(ngo.id);
+      const idx = ngos.findIndex((item) => item.id === ngo.id);
+      if (idx >= visibleCount) {
+        setVisibleCount(idx + 2);
+      }
+      setTimeout(() => {
+        document
+          .getElementById(`ngo-card-${ngo.id}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 80);
+    },
+    [ngos, visibleCount]
+  );
+
   const focusLocationOnMap = (ngo: IndiaNGO) => {
     setSelectedId(ngo.id);
-    if (window.innerWidth < 960) {
+    if (window.innerWidth < 1024) {
       setViewMode('map');
     } else {
       mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  const activeScopeMode: 'all' | 'verified' | 'food' = onlyVerifiedShareBite
+    ? 'verified'
+    : onlyFoodAssistance
+    ? 'food'
+    : 'all';
+
+  const handleScopeMode = (scope: 'all' | 'verified' | 'food') => {
+    if (scope === 'all') {
+      setOnlyVerifiedShareBite(false);
+      setOnlyFoodAssistance(false);
+    } else if (scope === 'verified') {
+      setOnlyVerifiedShareBite(true);
+      setOnlyFoodAssistance(false);
+    } else {
+      setOnlyVerifiedShareBite(false);
+      setOnlyFoodAssistance(true);
     }
   };
 
@@ -634,14 +792,14 @@ export default function NGODiscoveryPage({
       <div className={styles.header}>
         <div className={styles.headerBadge}>
           <Building2 size={12} />
-          <span>INDIA-WIDE NGO DISCOVERY</span>
+          <span>REAL-TIME NEARBY NGO DISCOVERY</span>
         </div>
         <h1 className={styles.title}>
-          Discover NGOs <span className={styles.titleAccent}>across India</span>
+          Find Nearby <span className={styles.titleAccent}>NGOs &amp; Food Banks</span>
         </h1>
         <p className={styles.subtitle}>
-          Search ShareBite Registered NGOs and publicly listed organizations across India by name,
-          city, state, district, PIN code, food bank, or community welfare category.
+          Explore verified ShareBite NGOs and publicly listed hunger relief organizations nearby
+          with live radius filters, synchronized interactive maps, and in-app directions.
         </p>
       </div>
 
@@ -654,7 +812,7 @@ export default function NGODiscoveryPage({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSubmitSearch()}
-            placeholder="Search We Care Foundation, NGOs in Delhi, Gurugram, Mumbai, Punjab, or 6-digit PIN..."
+            placeholder="Search NGO name, city, locality, food bank, or 6-digit PIN code..."
             id="ngo-search-input"
             data-testid="ngo-page-search-input"
           />
@@ -697,6 +855,34 @@ export default function NGODiscoveryPage({
         </div>
       </div>
 
+      {/* ── Scope Tabs ── */}
+      <div className={styles.modeTabs} role="tablist" aria-label="NGO listing scope">
+        <button
+          type="button"
+          className={`${styles.modeTab} ${activeScopeMode === 'all' ? styles.modeTabActive : ''}`}
+          onClick={() => handleScopeMode('all')}
+          data-testid="tab-all-ngos"
+        >
+          All NGO Results
+        </button>
+        <button
+          type="button"
+          className={`${styles.modeTab} ${activeScopeMode === 'verified' ? styles.modeTabActive : ''}`}
+          onClick={() => handleScopeMode('verified')}
+          data-testid="tab-verified-sharebite"
+        >
+          <ShieldCheck size={14} /> Verified ShareBite NGOs
+        </button>
+        <button
+          type="button"
+          className={`${styles.modeTab} ${activeScopeMode === 'food' ? styles.modeTabActive : ''}`}
+          onClick={() => handleScopeMode('food')}
+          data-testid="tab-food-assistance"
+        >
+          <HeartHandshake size={14} /> Food Assistance Orgs
+        </button>
+      </div>
+
       {/* ── Controls & Location Permission Bar ── */}
       <div className={styles.controlBar}>
         <div className={styles.controlLeft}>
@@ -707,7 +893,7 @@ export default function NGODiscoveryPage({
             data-testid="ngo-filters-toggle"
           >
             <SlidersHorizontal size={15} />
-            Filters
+            City / Pincode &amp; Filters
             {isFilterActive && <span className={styles.filterDot} />}
           </button>
 
@@ -724,7 +910,7 @@ export default function NGODiscoveryPage({
             ) : (
               <Crosshair size={14} />
             )}
-            {locPermission === 'granted' ? 'Nearby Active' : 'Use My Location'}
+            {locPermission === 'granted' ? 'Using My Location' : 'Use My Location'}
           </button>
 
           {/* Distance filter */}
@@ -803,7 +989,7 @@ export default function NGODiscoveryPage({
               onClick={() => setViewMode('list')}
               id="ngo-list-view-btn"
             >
-              <List size={15} /> List
+              <List size={15} /> Split / List
             </button>
             <button
               type="button"
@@ -811,13 +997,13 @@ export default function NGODiscoveryPage({
               onClick={() => setViewMode('map')}
               id="ngo-map-view-btn"
             >
-              <Map size={15} /> Map
+              <Map size={15} /> Map View
             </button>
           </div>
         </div>
       </div>
 
-      {/* ── Expandable Filters Panel (State, City, Category) ── */}
+      {/* ── Expandable Filters Panel (Manual City, Pincode, State & Category) ── */}
       {showFilters && (
         <div className={styles.filterPanel} data-testid="ngo-filters-panel">
           <div className={styles.filterSection}>
@@ -841,6 +1027,38 @@ export default function NGODiscoveryPage({
 
           <div className={styles.filterColumnNarrow}>
             <div className={styles.filterSection}>
+              <label className={styles.filterLabel} htmlFor="ngo-city-input">
+                City / Locality (Manual)
+              </label>
+              <input
+                id="ngo-city-input"
+                type="text"
+                className={styles.stateSelect}
+                value={selectedCity}
+                onChange={(e) => setSelectedCity(e.target.value)}
+                placeholder="e.g., Gurugram, Sector 57, Delhi..."
+                data-testid="ngo-city-input"
+              />
+            </div>
+
+            <div className={styles.filterSection}>
+              <label className={styles.filterLabel} htmlFor="ngo-pincode-input">
+                PIN Code
+              </label>
+              <input
+                id="ngo-pincode-input"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                className={styles.stateSelect}
+                value={pincodeFilter}
+                onChange={(e) => setPincodeFilter(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="e.g., 122003, 110001"
+                data-testid="ngo-pincode-input"
+              />
+            </div>
+
+            <div className={styles.filterSection}>
               <label className={styles.filterLabel} htmlFor="ngo-state-select">
                 State / Union Territory
               </label>
@@ -859,26 +1077,11 @@ export default function NGODiscoveryPage({
                 ))}
               </select>
             </div>
-
-            <div className={styles.filterSection}>
-              <label className={styles.filterLabel} htmlFor="ngo-city-input">
-                City / District
-              </label>
-              <input
-                id="ngo-city-input"
-                type="text"
-                className={styles.stateSelect}
-                value={selectedCity}
-                onChange={(e) => setSelectedCity(e.target.value)}
-                placeholder="e.g., Gurugram, Delhi, Mumbai, Amritsar..."
-                data-testid="ngo-city-input"
-              />
-            </div>
           </div>
         </div>
       )}
 
-      {/* ── Status / Permission / Quota / Network Banners ── */}
+      {/* ── Status / Permission / Quota / Google / Network Banners ── */}
       {locStatusMessage && (
         <div
           className={
@@ -905,6 +1108,16 @@ export default function NGODiscoveryPage({
         </div>
       )}
 
+      {googleApiWarning && !quotaNotice && (
+        <div className={styles.warningBanner} role="status">
+          <Info size={15} />
+          <span>
+            External Google Places lookup returned a notice ({googleApiWarning}). Showing ShareBite
+            registered NGOs and verified public directory listings.
+          </span>
+        </div>
+      )}
+
       {networkError && (
         <div className={styles.errorBanner} role="alert" data-testid="ngo-network-banner">
           <WifiOff size={15} />
@@ -919,9 +1132,9 @@ export default function NGODiscoveryPage({
       <div className={styles.dataNotice}>
         <Info size={14} />
         <span>
-          <strong>ShareBite Registered NGOs</strong> are active on our platform;{' '}
-          <strong>External NGO Listings</strong> are publicly discoverable organizations and are not
-          automatically verified ShareBite partners.
+          <strong>ShareBite Registered NGOs</strong> can accept food rescue &amp; food support requests;{' '}
+          <strong>Publicly Listed NGOs</strong> are shown for discovery and are not marked verified
+          automatically.
           {sources.length > 0 ? (
             <>
               {' '}
@@ -932,161 +1145,49 @@ export default function NGODiscoveryPage({
         </span>
       </div>
 
-      {/* ── Main Content: Map + Results ── */}
+      {/* ── Main Content: Map Only OR Desktop Left List / Right Map Split ── */}
       {viewMode === 'map' ? (
         <div className={styles.fullMapWrap}>
-          <MapContainer
-            center={mapCenter}
-            zoom={effectiveCoords ? 11 : 5}
-            className={styles.fullMap}
-            zoomControl={true}
-          >
-            <MapFlyTo coords={flyToCoord} zoom={selectedNGO ? 14 : 11} />
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-              maxZoom={19}
-            />
-            {userCoords && (
-              <Marker position={[userCoords.latitude, userCoords.longitude]} icon={createUserMarker()}>
-                <Popup>
-                  <strong>Your Current Location</strong>
-                </Popup>
-              </Marker>
-            )}
-            {ngos.map((ngo) =>
-              ngo.latitude != null && ngo.longitude != null ? (
-                <Marker
-                  key={ngo.id}
-                  position={[ngo.latitude, ngo.longitude]}
-                  icon={createNGOMarker(ngo, ngo.id === selectedId)}
-                  eventHandlers={{ click: () => setSelectedId(ngo.id) }}
-                >
-                  <Popup>
-                    <div style={{ minWidth: 190 }}>
-                      <strong>{ngo.name}</strong>
-                      <p style={{ fontSize: 12, marginTop: 4, color: '#64748b' }}>
-                        {[ngo.city, ngo.state].filter(Boolean).join(', ')}
-                        {ngo.distanceKm != null ? ` · ${ngo.distanceKm} km` : ''}
-                      </p>
-                      <button
-                        type="button"
-                        style={{
-                          marginTop: 8,
-                          fontSize: 12,
-                          padding: '5px 10px',
-                          background: '#BF5B27',
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: 6,
-                          cursor: 'pointer',
-                        }}
-                        onClick={() => openDetails(ngo)}
-                      >
-                        View Details →
-                      </button>
-                    </div>
-                  </Popup>
-                </Marker>
-              ) : null
-            )}
-          </MapContainer>
+          <IntegratedNGOMap
+            ngos={ngos}
+            selectedId={selectedId}
+            onSelectNgo={handleSelectFromMap}
+            onViewDetails={openDetails}
+            onRequestSupport={handleRequestSupport}
+            userCoords={userCoords}
+            referenceCoords={effectiveCoords}
+            radiusKm={radiusKm}
+            onRequestUserLocation={requestUserLocation}
+            locatingUser={locPermission === 'requesting'}
+            onSearchThisArea={handleSearchThisArea}
+            height="calc(100vh - 250px)"
+          />
           <button type="button" className={styles.backToList} onClick={() => setViewMode('list')}>
             <List size={15} /> Back to List
           </button>
         </div>
       ) : (
         <div className={styles.splitLayout}>
-          {/* Left: Interactive Embedded Map */}
-          <div className={styles.mapCol} ref={mapSectionRef}>
-            <MapContainer
-              center={mapCenter}
-              zoom={effectiveCoords ? 11 : 5}
-              className={styles.sideMap}
-              zoomControl={true}
-            >
-              <MapFlyTo coords={flyToCoord} zoom={selectedNGO ? 14 : 11} />
-              <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                maxZoom={19}
-              />
-              {userCoords && (
-                <Marker position={[userCoords.latitude, userCoords.longitude]} icon={createUserMarker()}>
-                  <Popup>
-                    <strong>Your Current Location</strong>
-                  </Popup>
-                </Marker>
-              )}
-              {ngos.map((ngo) =>
-                ngo.latitude != null && ngo.longitude != null ? (
-                  <Marker
-                    key={ngo.id}
-                    position={[ngo.latitude, ngo.longitude]}
-                    icon={createNGOMarker(ngo, ngo.id === selectedId)}
-                    eventHandlers={{
-                      click: () => {
-                        setSelectedId(ngo.id);
-                        document
-                          .getElementById(`ngo-card-${ngo.id}`)
-                          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                      },
-                    }}
-                  >
-                    <Popup>
-                      <div style={{ minWidth: 185 }}>
-                        <strong>{ngo.name}</strong>
-                        <p style={{ fontSize: 12, marginTop: 4, color: '#64748b' }}>
-                          {[ngo.city, ngo.state].filter(Boolean).join(', ')}
-                        </p>
-                        <button
-                          type="button"
-                          style={{
-                            marginTop: 6,
-                            fontSize: 12,
-                            padding: '4px 10px',
-                            background: '#BF5B27',
-                            color: '#fff',
-                            border: 'none',
-                            borderRadius: 6,
-                            cursor: 'pointer',
-                          }}
-                          onClick={() => openDetails(ngo)}
-                        >
-                          View Details
-                        </button>
-                      </div>
-                    </Popup>
-                  </Marker>
-                ) : null
-              )}
-            </MapContainer>
-            <div className={styles.mapLegend}>
-              <span>
-                <span className={styles.dot} style={{ background: '#2E7D32' }} /> ShareBite Registered NGO
-              </span>
-              <span>
-                <span className={styles.dot} style={{ background: '#BF5B27' }} /> External NGO Listing
-              </span>
-            </div>
-          </div>
-
-          {/* Right: Search Results List */}
+          {/* Left Panel: Search Results List */}
           <div className={styles.listCol}>
             <div className={styles.listHeader}>
               <div>
                 <h2 className={styles.listTitle}>
-                  {activeQuery
+                  {areaSearchCoords
+                    ? 'NGOs in Selected Map Area'
+                    : activeQuery
                     ? `Results for "${activeQuery}"`
                     : selectedState
                     ? `NGOs in ${selectedState}`
                     : selectedCity
                     ? `NGOs in ${selectedCity}`
+                    : pincodeFilter
+                    ? `NGOs near PIN ${pincodeFilter}`
                     : 'NGOs Across India'}
                 </h2>
                 <p className={styles.listCount} data-testid="ngo-results-count">
                   {loading
-                    ? 'Searching across India...'
+                    ? 'Searching NGOs...'
                     : `${ngos.length} organisation${ngos.length !== 1 ? 's' : ''} found`}
                 </p>
               </div>
@@ -1108,12 +1209,12 @@ export default function NGODiscoveryPage({
                   <h3>No matching NGOs found</h3>
                   <p>
                     {activeQuery
-                      ? `We could not find verified or public NGO listings matching "${activeQuery}". Try searching by city (e.g., Delhi, Mumbai, Gurugram, Amritsar), Indian state, or food donation category.`
-                      : 'Try removing one of your active filters or searching a city or PIN code.'}
+                      ? `We could not find verified or public NGO listings matching "${activeQuery}" within this radius. Try expanding the distance filter or searching another city or pincode.`
+                      : 'Try increasing the search radius (e.g. 25 km or 50 km), switching tabs, or entering a city or pincode.'}
                   </p>
                   <div className={styles.emptyActions}>
                     <button type="button" className={styles.retryBtn} onClick={handleReset}>
-                      Reset Search & Filters
+                      Reset Search &amp; Filters
                     </button>
                     {networkError && (
                       <button type="button" className={styles.retryBtn} onClick={() => runSearch()}>
@@ -1132,6 +1233,10 @@ export default function NGODiscoveryPage({
                       onSelect={() => setSelectedId(ngo.id === selectedId ? null : ngo.id)}
                       onViewDetails={() => openDetails(ngo)}
                       onViewLocation={() => focusLocationOnMap(ngo)}
+                      onRequestSupport={() => handleRequestSupport(ngo)}
+                      onChatNgo={() => handleChatNgo(ngo)}
+                      chatBusy={chatBusyId === ngo.id}
+                      showChat={portalMode === 'community'}
                     />
                   ))}
 
@@ -1156,6 +1261,38 @@ export default function NGODiscoveryPage({
                   )}
                 </>
               )}
+            </div>
+          </div>
+
+          {/* Right Panel: Large Interactive Integrated Map */}
+          <div className={styles.mapCol} ref={mapSectionRef}>
+            <IntegratedNGOMap
+              ngos={ngos}
+              selectedId={selectedId}
+              onSelectNgo={handleSelectFromMap}
+              onViewDetails={openDetails}
+              onRequestSupport={handleRequestSupport}
+              userCoords={userCoords}
+              referenceCoords={effectiveCoords}
+              radiusKm={radiusKm}
+              onRequestUserLocation={requestUserLocation}
+              locatingUser={locPermission === 'requesting'}
+              onSearchThisArea={handleSearchThisArea}
+              height="calc(100vh - 185px)"
+            />
+            <div className={styles.mapLegend} data-testid="ngo-map-legend">
+              <span>
+                <span className={styles.dot} style={{ background: '#2563EB' }} /> Your Location
+              </span>
+              <span>
+                <span className={styles.dot} style={{ background: '#194D3A' }} /> ShareBite Verified NGO
+              </span>
+              <span>
+                <span className={styles.dot} style={{ background: '#F45100' }} /> Publicly Listed NGO
+              </span>
+              <span>
+                <span className={styles.dot} style={{ background: '#6B7280' }} /> Unavailable Registered NGO
+              </span>
             </div>
           </div>
         </div>

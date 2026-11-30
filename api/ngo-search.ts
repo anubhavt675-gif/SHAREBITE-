@@ -11,14 +11,19 @@
 // - All results strictly labeled as External NGO Listing (never ShareBite Verified)
 // ==============================================================================
 
-import type { IncomingMessage, ServerResponse } from 'http';
+declare const process: { env: Record<string, string | undefined> };
 
-interface VercelRequest extends IncomingMessage {
+interface ApiRequest {
+  method?: string;
+  url?: string;
+  headers: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string };
   query?: Record<string, string | string[] | undefined>;
 }
 
-interface VercelResponse extends ServerResponse {
-  status: (code: number) => VercelResponse;
+interface ApiResponse {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => ApiResponse;
   json: (body: unknown) => void;
 }
 
@@ -54,7 +59,7 @@ function isRateLimited(ip: string): { limited: boolean; retryAfterSec: number } 
   return { limited: false, retryAfterSec: 0 };
 }
 
-function getClientIp(req: VercelRequest): string {
+function getClientIp(req: ApiRequest): string {
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.trim()) {
     return fwd.split(',')[0].trim();
@@ -66,7 +71,7 @@ function getClientIp(req: VercelRequest): string {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-function getParam(req: VercelRequest, key: string): string {
+function getParam(req: ApiRequest, key: string): string {
   const qVal = req.query?.[key];
   if (typeof qVal === 'string') return qVal.trim();
   if (Array.isArray(qVal) && typeof qVal[0] === 'string') return qVal[0].trim();
@@ -157,37 +162,40 @@ function inferCategories(place: GooglePlaceItem, userCategory?: string): string[
 }
 
 const CATEGORY_QUERY_HINTS: Record<string, string> = {
-  food_distribution: 'food bank food donation NGO',
-  child_welfare: 'child welfare orphanage NGO',
-  education: 'education literacy NGO',
-  women_empowerment: 'women empowerment NGO',
-  elderly_care: 'old age home elderly care NGO',
-  disability_support: 'disability support NGO',
+  food_distribution: 'food bank community kitchen food donation hunger relief NGO',
+  child_welfare: 'child welfare orphanage nonprofit NGO',
+  education: 'education literacy charitable organization NGO',
+  women_empowerment: 'women empowerment NGO nonprofit',
+  elderly_care: 'old age home elderly care charity NGO',
+  disability_support: 'disability support charitable organization NGO',
   animal_welfare: 'animal welfare shelter NGO',
-  healthcare: 'healthcare charity NGO',
-  disaster_relief: 'disaster relief NGO',
-  homeless_support: 'homeless shelter charity NGO',
+  healthcare: 'healthcare charity charitable trust NGO',
+  disaster_relief: 'disaster relief hunger relief NGO',
+  homeless_support: 'homeless shelter community kitchen charity NGO',
   environment: 'environment conservation NGO',
-  general_charity: 'NGO charitable trust foundation',
+  general_charity: 'NGO nonprofit charitable organization food relief',
 };
 
-function buildIndiaTextQuery(q: string, city: string, state: string, category: string): string {
+function buildIndiaTextQuery(q: string, city: string, state: string, category: string, pincode = ''): string {
   const parts: string[] = [];
   const trimmedQ = q.trim();
 
   if (trimmedQ) {
-    const hasNgoWord = /\b(ngo|ngos|foundation|trust|charity|charities|shelter|shelters|food bank|food banks|welfare|society|seva|sewa|ashram|orphanage|mission|helpage|akshaya|goonj|robin hood|feeding)\b/i.test(
+    const hasNgoWord = /\b(ngo|ngos|nonprofit|non-profit|foundation|trust|charity|charities|charitable|shelter|shelters|food bank|food banks|community kitchen|food donation|hunger relief|welfare|society|seva|sewa|ashram|orphanage|mission|helpage|akshaya|goonj|robin hood|feeding)\b/i.test(
       trimmedQ
     );
-    parts.push(hasNgoWord ? trimmedQ : `${trimmedQ} NGO charity`);
+    parts.push(hasNgoWord ? trimmedQ : `${trimmedQ} NGO nonprofit food bank charity`);
   } else if (category && CATEGORY_QUERY_HINTS[category]) {
     parts.push(CATEGORY_QUERY_HINTS[category]);
   } else {
-    parts.push('food donation NGO charity shelter');
+    parts.push('NGO food bank community kitchen food donation hunger relief charitable organization');
   }
 
   if (city && !trimmedQ.toLowerCase().includes(city.toLowerCase())) {
     parts.push(city);
+  }
+  if (pincode && !trimmedQ.includes(pincode)) {
+    parts.push(pincode);
   }
   if (state && !trimmedQ.toLowerCase().includes(state.toLowerCase())) {
     parts.push(state);
@@ -199,7 +207,7 @@ function buildIndiaTextQuery(q: string, city: string, state: string, category: s
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
@@ -239,19 +247,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const q = getParam(req, 'q').slice(0, 160);
   const city = getParam(req, 'city').slice(0, 80);
   const state = getParam(req, 'state').slice(0, 80);
+  const pincode = getParam(req, 'pincode').slice(0, 12);
   const category = getParam(req, 'category').slice(0, 50);
   const pageToken = getParam(req, 'pageToken').slice(0, 400);
   const latRaw = parseFloat(getParam(req, 'lat'));
   const lngRaw = parseFloat(getParam(req, 'lng'));
   const radiusKmRaw = parseFloat(getParam(req, 'radiusKm'));
 
-  const textQuery = buildIndiaTextQuery(q, city, state, category);
+  const textQuery = buildIndiaTextQuery(q, city, state, category, pincode);
 
   const requestBody: Record<string, unknown> = {
     textQuery,
     regionCode: 'IN',
     languageCode: 'en',
-    pageSize: 12,
+    pageSize: 20,
   };
 
   if (pageToken) {
@@ -338,6 +347,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ngos: [],
         apiConfigured: true,
         apiError: payload.error?.status || `HTTP_${googleRes.status}`,
+        apiErrorMessage:
+          payload.error?.message ||
+          'Google Places API lookup is unavailable right now. Showing ShareBite registered NGOs.',
         message: 'External Google Places lookup is temporarily unavailable.',
       });
     }

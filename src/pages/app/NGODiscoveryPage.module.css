@@ -356,10 +356,10 @@
 }
 .dataNotice svg { flex-shrink: 0; margin-top: 1px; }
 
-/* ── Split Layout ─────────────────────────────────────────── */
+/* ── Split Layout (Desktop: Left List Panel, Right Map Panel) ─ */
 .splitLayout {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.15fr);
   gap: 20px;
   min-height: 620px;
   align-items: start;
@@ -367,10 +367,10 @@
 
 .mapCol {
   position: sticky;
-  top: 90px;
+  top: 86px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .sideMap {
@@ -393,25 +393,70 @@
 
 .backToList {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   background: #fff;
   border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  border-radius: 9999px;
   font-family: var(--font-heading);
   font-size: 13px;
-  font-weight: 600;
-  color: #334155;
+  font-weight: 700;
+  color: #194D3A;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-  z-index: 1000;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.14);
+  z-index: 800;
   transition: all 0.15s;
 }
-.backToList:hover { background: #f8fafc; }
+.backToList:hover { background: #F8F5EF; }
+
+.modeTabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.modeTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 9999px;
+  border: 1.5px solid #e2dbd0;
+  background: #ffffff;
+  color: #374151;
+  font-family: var(--font-heading);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.modeTab:hover {
+  border-color: #194d3a;
+  color: #194d3a;
+}
+
+.modeTabActive {
+  background: #194d3a;
+  border-color: #194d3a;
+  color: #ffffff;
+}
+
+.actionBtnSupport {
+  background: #194d3a;
+  border-color: #194d3a;
+  color: #ffffff;
+}
+.actionBtnSupport:hover {
+  background: #133c2d;
+  border-color: #133c2d;
+}
 
 .mapLegend {
   display: flex;

@@ -9,14 +9,19 @@
 // - Fetches live details on demand without storing Google Places data in Supabase
 // ==============================================================================
 
-import type { IncomingMessage, ServerResponse } from 'http';
+declare const process: { env: Record<string, string | undefined> };
 
-interface VercelRequest extends IncomingMessage {
+interface ApiRequest {
+  method?: string;
+  url?: string;
+  headers: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string };
   query?: Record<string, string | string[] | undefined>;
 }
 
-interface VercelResponse extends ServerResponse {
-  status: (code: number) => VercelResponse;
+interface ApiResponse {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => ApiResponse;
   json: (body: unknown) => void;
 }
 
@@ -37,7 +42,7 @@ function checkRateLimit(ip: string): boolean {
   return false;
 }
 
-function getParam(req: VercelRequest, key: string): string {
+function getParam(req: ApiRequest, key: string): string {
   const qVal = req.query?.[key];
   if (typeof qVal === 'string') return qVal.trim();
   if (Array.isArray(qVal) && typeof qVal[0] === 'string') return qVal[0].trim();
@@ -64,7 +69,7 @@ function extractPart(components: AddressComponent[] | undefined, type: string): 
   return match?.longText || match?.shortText;
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 

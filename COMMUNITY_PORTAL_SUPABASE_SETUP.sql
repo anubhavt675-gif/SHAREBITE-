@@ -14,6 +14,17 @@
 create extension if not exists pgcrypto;
 
 -- ─── 1. Safe Enum Extensions ─────────────────────────────────────────────────
+do $$ begin alter type public.user_role add value if not exists 'community'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'acceptor'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'receiver'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'rider'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'volunteer'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'household'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'partner'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'donor'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'ngo'; exception when others then null; end $$;
+do $$ begin alter type public.user_role add value if not exists 'admin'; exception when others then null; end $$;
+
 do $$ begin alter type public.notification_type add value if not exists 'community_request_created'; exception when others then null; end $$;
 do $$ begin alter type public.notification_type add value if not exists 'community_request_update'; exception when others then null; end $$;
 do $$ begin alter type public.notification_type add value if not exists 'food_drive_published'; exception when others then null; end $$;

@@ -157,6 +157,12 @@ async function readCards(page) {
           body: JSON.stringify([]),
         });
       }
+      if (url.includes('maps.googleapis.com')) {
+        return req.abort('failed');
+      }
+      if (url.includes('openstreetmap.org/')) {
+        return req.abort('failed');
+      }
       return req.continue();
     });
 
@@ -221,12 +227,12 @@ async function readCards(page) {
     check(
       'NGO Details Page renders We Care Foundation truthfully',
       detailsInfo.title.includes('We Care Foundation') &&
-        detailsInfo.hasExternalBadge &&
-        detailsInfo.hasWebsite &&
-        detailsInfo.websiteTarget === '_blank' &&
-        detailsInfo.hasMap &&
-        detailsInfo.hasAttribution &&
-        /disabled for external listings/i.test(detailsInfo.platformNotice),
+      detailsInfo.hasExternalBadge &&
+      detailsInfo.hasWebsite &&
+      detailsInfo.websiteTarget === '_blank' &&
+      detailsInfo.hasMap &&
+      detailsInfo.hasAttribution &&
+      /disabled for external listings/i.test(detailsInfo.platformNotice),
       detailsInfo.title
     );
 

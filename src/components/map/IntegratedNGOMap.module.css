@@ -1,0 +1,342 @@
+/* ============================================================
+   ShareBite — Integrated NGO Map Component
+   ============================================================ */
+
+.mapShell {
+  position: relative;
+  width: 100%;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1.5px solid #e5dfd3;
+  background: #f5f0e6;
+  box-shadow: 0 8px 26px rgba(25, 77, 58, 0.08);
+}
+
+.mapCanvas {
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+.topControls {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 650;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.topCenter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.searchAreaBtn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  border: 1px solid #d5e6da;
+  background: #194d3a;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(25, 77, 58, 0.28);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.searchAreaBtn:hover {
+  background: #133c2d;
+  transform: translateY(-1px);
+}
+
+.routeSummaryBar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 13px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+}
+
+.clearRouteBtn {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  border-radius: 9999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.enginePill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e5dfd3;
+  color: #4b5563;
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.rightTools {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.toolBtn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid #e2ddd3;
+  background: rgba(255, 255, 255, 0.96);
+  color: #1f2937;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
+  transition: all 0.15s ease;
+}
+
+.toolBtn:hover {
+  background: #ffffff;
+  border-color: #f45100;
+  color: #f45100;
+}
+
+.toolBtnActive {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #2563eb;
+}
+
+.floatingLocateBtn {
+  display: none;
+  position: absolute;
+  right: 12px;
+  bottom: 18px;
+  z-index: 680;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 9999px;
+  border: 1px solid #bfdbfe;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.35);
+}
+
+/* Info Card Overlay (Desktop popup card & Mobile bottom-sheet) */
+.infoOverlay {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 700;
+  width: min(360px, calc(100% - 28px));
+  background: #ffffff;
+  border: 1.5px solid #e6dfd2;
+  border-radius: 16px;
+  padding: 14px 15px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: slideUp 0.18s ease-out;
+}
+
+.infoTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.infoTitle {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #194d3a;
+  line-height: 1.3;
+}
+
+.closeInfoBtn {
+  background: #f3f4f6;
+  border: none;
+  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #4b5563;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.infoBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.badgeGreen,
+.badgeOrange,
+.badgeGrey {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.badgeGreen {
+  background: #eaf4ec;
+  color: #194d3a;
+  border: 1px solid #cce3d2;
+}
+
+.badgeOrange {
+  background: #fff3eb;
+  color: #c2410c;
+  border: 1px solid #fed7aa;
+}
+
+.badgeGrey {
+  background: #f3f4f6;
+  color: #4b5563;
+  border: 1px solid #d1d5db;
+}
+
+.infoLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  color: #4b5563;
+  line-height: 1.4;
+}
+
+.infoLine a {
+  color: #2563eb;
+  text-decoration: none;
+  word-break: break-word;
+}
+
+.infoLine a:hover {
+  text-decoration: underline;
+}
+
+.infoActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 2px;
+}
+
+.btnPrimary,
+.btnSupport,
+.btnSecondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  border: none;
+  transition: opacity 0.15s ease;
+}
+
+.btnPrimary {
+  background: #f45100;
+  color: #ffffff;
+}
+
+.btnSupport {
+  background: #194d3a;
+  color: #ffffff;
+  width: 100%;
+}
+
+.btnSecondary {
+  background: #f8f5ef;
+  color: #1f2937;
+  border: 1px solid #e2dbd0;
+}
+
+.attributionBar {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  z-index: 640;
+  background: rgba(255, 255, 255, 0.88);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  color: #6b7280;
+  pointer-events: none;
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 1024px) {
+  .floatingLocateBtn {
+    display: inline-flex;
+  }
+
+  .infoOverlay {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    border-radius: 18px;
+    padding: 15px 16px;
+    z-index: 720;
+  }
+
+  .floatingLocateBtnShifted {
+    bottom: 225px;
+  }
+}

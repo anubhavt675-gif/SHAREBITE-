@@ -28,9 +28,14 @@ export interface NGOSearchParams {
   radiusKm?: number;
   state?: string;
   city?: string;
+  pincode?: string;
   categories?: NGOCategory[];
   onlyShareBiteRegistered?: boolean;
+  onlyVerifiedShareBite?: boolean;
+  onlyFoodAssistance?: boolean;
+  onlyAvailable?: boolean;
   onlyGovVerified?: boolean;
+  strictRadius?: boolean;
   sortBy?: 'relevance' | 'nearest' | 'name';
   pageToken?: string;
   limit?: number;
@@ -44,6 +49,7 @@ export interface NGOSearchResponse {
   nextPageToken: string | null;
   quotaExceeded: boolean;
   quotaMessage?: string;
+  googleApiWarning?: string;
   networkError: boolean;
   networkMessage?: string;
   googleAttribution: boolean;
@@ -790,6 +796,35 @@ export function parseIndiaQuery(rawQuery: string): ParsedIndiaQuery {
 // ==============================================================================
 
 let searchRpcSupported: boolean | null = null;
+let nearbyRpcSupported: boolean | null = null;
+
+const searchResultCache = new Map<string, { expiresAt: number; data: NGOSearchResponse }>();
+const inflightSearchMap = new Map<string, Promise<NGOSearchResponse>>();
+
+function clearSearchCache(): void {
+  searchResultCache.clear();
+}
+
+function buildSearchCacheKey(params: NGOSearchParams): string {
+  return JSON.stringify({
+    q: (params.query || '').trim().toLowerCase(),
+    lat: params.lat != null ? Number(params.lat.toFixed(3)) : null,
+    lng: params.lng != null ? Number(params.lng.toFixed(3)) : null,
+    r: params.radiusKm ?? 9999,
+    st: (params.state || '').trim().toLowerCase(),
+    c: (params.city || '').trim().toLowerCase(),
+    pin: (params.pincode || '').trim(),
+    cat: [...(params.categories || [])].sort(),
+    sb: Boolean(params.onlyShareBiteRegistered),
+    sbv: Boolean(params.onlyVerifiedShareBite),
+    fa: Boolean(params.onlyFoodAssistance),
+    av: Boolean(params.onlyAvailable),
+    gv: Boolean(params.onlyGovVerified),
+    sr: Boolean(params.strictRadius),
+    sort: params.sortBy || 'relevance',
+    pt: params.pageToken || '',
+  });
+}
 
 function withTimeout<T>(promise: PromiseLike<T>, ms: number, fallback: T): Promise<T> {
   return new Promise<T>((resolve) => {
@@ -809,20 +844,52 @@ function withTimeout<T>(promise: PromiseLike<T>, ms: number, fallback: T): Promi
 async function fetchFromSupabase(
   params: NGOSearchParams,
   parsed: ParsedIndiaQuery
-): Promise<IndiaNGO[]> {
+): Promise<{ ngos: IndiaNGO[]; failed: boolean }> {
   const effectiveCity = params.city || parsed.detectedCity || null;
   const effectiveState = params.state || parsed.detectedState || null;
+  const effectivePin = params.pincode || parsed.detectedPincode || null;
   const searchTerm = parsed.nameTokens.length > 0 ? parsed.nameTokens.join(' ') : null;
+  const effectiveCategory = params.onlyFoodAssistance
+    ? 'food_distribution'
+    : params.categories?.[0] || parsed.detectedCategories[0] || null;
+  let queryFailed = false;
 
   const fetchProfilesPromise = (async (): Promise<IndiaNGO[]> => {
     try {
-      // 1. Try privacy-safe public RPC (works for both guests & authenticated users)
+      // 1. Primary spatial nearby-NGO RPC from 20261203 / FIND_NGO_MAP_SETUP.sql
+      if (nearbyRpcSupported !== false) {
+        const { data: nearbyRows, error: nearbyErr } = await supabase.rpc('search_nearby_registered_ngos', {
+          p_query: searchTerm,
+          p_city: effectiveCity,
+          p_state: effectiveState,
+          p_pincode: effectivePin,
+          p_category: effectiveCategory,
+          p_lat: params.lat ?? null,
+          p_lng: params.lng ?? null,
+          p_radius_km: params.radiusKm && params.radiusKm < 5000 ? params.radiusKm : null,
+          p_only_verified: Boolean(params.onlyVerifiedShareBite),
+          p_only_available: Boolean(params.onlyAvailable),
+          p_limit: params.limit || 50,
+        });
+
+        if (!nearbyErr && Array.isArray(nearbyRows)) {
+          nearbyRpcSupported = true;
+          return nearbyRows
+            .filter((row: Record<string, any>) => Boolean((row.organization_name || row.full_name || '').trim()))
+            .map((row: Record<string, any>) => mapSupabaseProfileToNGO(row));
+        }
+        if (nearbyErr?.code === 'PGRST202' || nearbyErr?.message?.includes('Could not find the function')) {
+          nearbyRpcSupported = false;
+        }
+      }
+
+      // 2. Fallback to existing search_registered_ngos RPC (20261130 migration)
       if (searchRpcSupported !== false) {
         const { data: rpcRows, error: rpcError } = await supabase.rpc('search_registered_ngos', {
           p_query: searchTerm,
           p_city: effectiveCity,
           p_state: effectiveState,
-          p_limit: 30,
+          p_limit: 40,
         });
 
         if (!rpcError && Array.isArray(rpcRows)) {
@@ -836,24 +903,45 @@ async function fetchFromSupabase(
         }
       }
 
-      // 2. Fallback to direct profiles query (uses valid user_role enum values only)
+      // 2. Fallback to direct profiles query (works for authenticated sessions before RPC migration is applied)
+      // 3. Direct profiles table query (preserves mock backends & pre-RPC compatibility)
       let query = supabase
         .from('profiles')
-        .select('id, organization_name, full_name, bio, address, city, latitude, longitude, phone, operating_hours, is_verified, avatar_url, updated_at')
+        .select(
+          'id, organization_name, full_name, organization_description, bio, address, city, pincode, latitude, longitude, location_lat, location_lng, phone, operating_hours, preferred_food_types, daily_capacity, service_radius_km, is_verified, verification_status, is_available, avatar_url, updated_at'
+        )
+        .in('role', ['ngo', 'acceptor', 'receiver'])
         .in('role', ['ngo', 'acceptor'])
-        .limit(40);
+        .limit(60);
 
       if (effectiveCity) {
         query = query.or(`city.ilike.%${effectiveCity}%,address.ilike.%${effectiveCity}%`);
       }
 
       const { data: profileRows, error: profErr } = await query;
-      if (!profErr && Array.isArray(profileRows)) {
+      if (profErr) {
+        // Retry with minimal legacy select list in case optional columns aren't created yet
+        const { data: minRows, error: minErr } = await supabase
+          .from('profiles')
+          .select('id, organization_name, full_name, bio, address, city, latitude, longitude, phone, operating_hours, is_verified, verification_status, is_available, avatar_url, updated_at')
+          .in('role', ['ngo', 'acceptor'])
+          .limit(60);
+        if (minErr) {
+          queryFailed = true;
+          return [];
+        }
+        if (Array.isArray(minRows)) {
+          return minRows
+            .filter((row: Record<string, any>) => Boolean((row.organization_name || row.full_name || '').trim()))
+            .map((row: Record<string, any>) => mapSupabaseProfileToNGO(row));
+        }
+      } else if (Array.isArray(profileRows)) {
         return profileRows
           .filter((row: Record<string, any>) => Boolean((row.organization_name || row.full_name || '').trim()))
           .map((row: Record<string, any>) => mapSupabaseProfileToNGO(row));
       }
     } catch (err) {
+      queryFailed = true;
       console.warn('[NGODiscovery] Supabase profiles query skipped:', err);
     }
     return [];
@@ -877,11 +965,16 @@ async function fetchFromSupabase(
             categories: ['food_distribution', 'general_charity'],
             address: p.address || p.location || undefined,
             city: p.city || undefined,
+            pincode: p.pincode || undefined,
+            latitude: typeof p.latitude === 'number' ? p.latitude : undefined,
+            longitude: typeof p.longitude === 'number' ? p.longitude : undefined,
             imageUrl: p.logo_url || undefined,
             sourceName: 'ShareBite Registered Network',
             dataSource: 'sharebite',
             listingType: 'sharebite_registered',
             verificationStatus: p.is_verified ? 'sharebite_verified' : 'source_listed',
+            isShareBiteVerified: Boolean(p.is_verified),
+            isAvailable: p.is_available !== false,
             govRegistrationVerified: false,
             acceptsFoodDonations: true,
             updatedAt: p.updated_at || undefined,
@@ -894,37 +987,59 @@ async function fetchFromSupabase(
   })();
 
   const [profileNGOs, partnerNGOs] = await Promise.all([
-    withTimeout(fetchProfilesPromise, 3500, []),
+    withTimeout(fetchProfilesPromise, 4000, []),
     withTimeout(fetchPartnersPromise, 3500, []),
   ]);
 
-  return filterByIntent([...profileNGOs, ...partnerNGOs], params, parsed);
+  return {
+    ngos: filterByIntent([...profileNGOs, ...partnerNGOs], params, parsed),
+    failed: queryFailed && profileNGOs.length === 0 && partnerNGOs.length === 0,
+  };
 }
 
 function mapSupabaseProfileToNGO(row: Record<string, any>): IndiaNGO {
   const orgName = (row.organization_name || row.full_name || 'ShareBite NGO').trim();
   const cityInfo = row.city ? INDIA_CITY_DIRECTORY[String(row.city).toLowerCase()] : undefined;
+  const verified = Boolean(row.is_verified) || String(row.verification_status || '').toLowerCase() === 'verified';
+  const rawLat = row.latitude ?? row.location_lat;
+  const rawLng = row.longitude ?? row.location_lng;
+  const parsedCats: NGOCategory[] =
+    Array.isArray(row.service_categories) && row.service_categories.length > 0
+      ? row.service_categories
+      : ['food_distribution', 'general_charity'];
 
   return {
     id: `sb-${row.id}`,
     sharebiteProfileId: row.id,
     name: orgName,
-    description: row.bio || 'Registered food rescue NGO active on the ShareBite platform.',
-    categories: ['food_distribution', 'general_charity'],
+    description:
+      row.organization_description ||
+      row.bio ||
+      'Registered food rescue NGO active on the ShareBite platform.',
+    categories: parsedCats,
     address: row.address || undefined,
     city: row.city || cityInfo?.city || undefined,
     state: inferStateFromText(`${row.address || ''} ${row.city || ''}`) || cityInfo?.state || undefined,
-    latitude: typeof row.latitude === 'number' ? row.latitude : undefined,
-    longitude: typeof row.longitude === 'number' ? row.longitude : undefined,
-    phone: row.phone || undefined,
+    pincode: row.pincode || undefined,
+    latitude: rawLat != null && !Number.isNaN(Number(rawLat)) ? Number(rawLat) : cityInfo?.lat,
+    longitude: rawLng != null && !Number.isNaN(Number(rawLng)) ? Number(rawLng) : cityInfo?.lng,
+    phone: row.public_phone || row.public_contact_phone || row.phone || undefined,
+    website: row.website_url || row.website || undefined,
+    placeId: row.google_place_id || undefined,
     operatingHours: row.operating_hours || undefined,
     imageUrl: row.avatar_url || undefined,
     sourceName: 'ShareBite Registered Network',
     dataSource: 'sharebite',
     listingType: 'sharebite_registered',
-    verificationStatus: row.is_verified ? 'sharebite_verified' : 'source_listed',
+    verificationStatus: verified ? 'sharebite_verified' : 'source_listed',
+    isShareBiteVerified: verified,
+    isAvailable: row.is_available !== false,
+    activeDrivesCount: row.active_drives_count != null ? Number(row.active_drives_count) : undefined,
+    dailyCapacity: row.daily_capacity != null ? Number(row.daily_capacity) : undefined,
+    serviceRadiusKm: row.service_radius_km != null ? Number(row.service_radius_km) : undefined,
+    preferredFoodTypes: Array.isArray(row.preferred_food_types) ? row.preferred_food_types : undefined,
     govRegistrationVerified: false,
-    acceptsFoodDonations: true,
+    acceptsFoodDonations: parsedCats.includes('food_distribution') || row.is_available !== false,
     acceptsVolunteers: true,
     updatedAt: row.updated_at || undefined,
   };
@@ -940,8 +1055,73 @@ interface GoogleProxyResult {
   apiConfigured: boolean;
   quotaExceeded: boolean;
   quotaMessage?: string;
+  apiErrorMessage?: string;
   networkError: boolean;
   networkMessage?: string;
+}
+
+function normalizePhone10(phone?: string): string | null {
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 8) return null;
+  return digits.slice(-10);
+}
+
+async function fetchFromBrowserGooglePlacesFallback(
+  params: NGOSearchParams,
+  parsed: ParsedIndiaQuery
+): Promise<IndiaNGO[] | null> {
+  const gPlaces = (window as any)?.google?.maps?.places;
+  if (!gPlaces?.Place?.searchByText) return null;
+  try {
+    const queryParts = [
+      params.query?.trim() || 'NGO food bank community kitchen food donation hunger relief',
+      params.city || parsed.detectedCity,
+      params.pincode || parsed.detectedPincode,
+      params.state || parsed.detectedState,
+      'India',
+    ].filter(Boolean);
+
+    const request: Record<string, unknown> = {
+      textQuery: queryParts.join(' '),
+      fields: ['id', 'displayName', 'formattedAddress', 'location', 'nationalPhoneNumber', 'websiteURI', 'googleMapsURI'],
+      region: 'IN',
+      maxResultCount: 15,
+    };
+
+    if (params.lat != null && params.lng != null) {
+      const rMeters = Math.min(50_000, Math.max(1_000, ((params.radiusKm && params.radiusKm < 500 ? params.radiusKm : 10) * 1000)));
+      request.locationBias = { center: { lat: params.lat, lng: params.lng }, radius: rMeters };
+    }
+
+    const { places } = await gPlaces.Place.searchByText(request);
+    if (!Array.isArray(places)) return [];
+    return places
+      .filter((p: any) => p?.id && p?.displayName)
+      .map((p: any): IndiaNGO => ({
+        id: `gplace-${p.id}`,
+        placeId: p.id,
+        name: typeof p.displayName === 'string' ? p.displayName : p.displayName?.text || 'Public NGO Listing',
+        categories: ['food_distribution', 'general_charity'],
+        address: p.formattedAddress || undefined,
+        city: params.city || parsed.detectedCity,
+        state: params.state || parsed.detectedState,
+        latitude: typeof p.location?.lat === 'function' ? p.location.lat() : p.location?.lat,
+        longitude: typeof p.location?.lng === 'function' ? p.location.lng() : p.location?.lng,
+        phone: p.nationalPhoneNumber || undefined,
+        website: p.websiteURI || undefined,
+        googleMapsUri: p.googleMapsURI || undefined,
+        sourceName: 'Google Places',
+        sourceUrl: p.googleMapsURI || undefined,
+        dataSource: 'google_places',
+        listingType: 'external_listing',
+        verificationStatus: p.nationalPhoneNumber || p.websiteURI ? 'contact_available' : 'source_listed',
+        govRegistrationVerified: false,
+        acceptsFoodDonations: true,
+      }));
+  } catch {
+    return null;
+  }
 }
 
 async function fetchFromGooglePlacesProxy(
@@ -953,7 +1133,10 @@ async function fetchFromGooglePlacesProxy(
   if (params.query) qs.set('q', params.query);
   if (params.city || parsed.detectedCity) qs.set('city', params.city || parsed.detectedCity || '');
   if (params.state || parsed.detectedState) qs.set('state', params.state || parsed.detectedState || '');
-  const primaryCat = params.categories?.[0] || parsed.detectedCategories[0];
+  if (params.pincode || parsed.detectedPincode) qs.set('pincode', params.pincode || parsed.detectedPincode || '');
+  const primaryCat = params.onlyFoodAssistance
+    ? 'food_distribution'
+    : params.categories?.[0] || parsed.detectedCategories[0];
   if (primaryCat) qs.set('category', primaryCat);
   if (params.lat != null && params.lng != null) {
     qs.set('lat', String(params.lat));
@@ -966,79 +1149,100 @@ async function fetchFromGooglePlacesProxy(
     qs.set('pageToken', params.pageToken);
   }
 
+  const edgeProxyUrl = (import.meta.env.VITE_NGO_PLACES_FUNCTION_URL || '').trim();
+  const candidates = edgeProxyUrl
+    ? [`/api/ngo-search?${qs.toString()}`, `${edgeProxyUrl}?${qs.toString()}`]
+    : [`/api/ngo-search?${qs.toString()}`];
+
   try {
-    const res = await fetch(`/api/ngo-search?${qs.toString()}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal,
-    });
+    for (const endpoint of candidates) {
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
 
-    const contentType = res.headers.get('content-type') || '';
+      const contentType = res.headers.get('content-type') || '';
 
-    if (res.status === 429) {
-      const errBody = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+      if (res.status === 429) {
+        const errBody = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+        return {
+          ngos: [],
+          nextPageToken: null,
+          apiConfigured: true,
+          quotaExceeded: true,
+          quotaMessage:
+            errBody.message ||
+            'Google Places API search quota has been temporarily reached. Showing ShareBite registered NGOs and public listings.',
+          networkError: false,
+        };
+      }
+
+      // In local Vite dev/preview without Vercel serverless runtime, /api/ngo-search returns HTML or 404
+      if (!contentType.includes('application/json')) {
+        continue;
+      }
+
+      const data = await res.json();
+
+      if (data.quotaExceeded) {
+        return {
+          ngos: [],
+          nextPageToken: null,
+          apiConfigured: true,
+          quotaExceeded: true,
+          quotaMessage:
+            data.message || 'Google Places API quota reached. Showing available ShareBite & public NGO results.',
+          networkError: false,
+        };
+      }
+
+      if (!res.ok) {
+        return {
+          ngos: [],
+          nextPageToken: null,
+          apiConfigured: Boolean(data.apiConfigured),
+          quotaExceeded: false,
+          networkError: true,
+          networkMessage: data.message || 'External NGO search service is temporarily unreachable.',
+        };
+      }
+
+      const ngos: IndiaNGO[] = Array.isArray(data.ngos)
+        ? data.ngos.map((item: IndiaNGO) => ({
+          ...item,
+          listingType: 'external_listing',
+          dataSource: 'google_places',
+          sourceName: 'Google Places',
+          govRegistrationVerified: false,
+        }))
+        : [];
+
       return {
-        ngos: [],
-        nextPageToken: null,
-        apiConfigured: true,
-        quotaExceeded: true,
-        quotaMessage:
-          errBody.message ||
-          'Google Places API search quota has been temporarily reached. Showing ShareBite registered NGOs and public listings.',
-        networkError: false,
-      };
-    }
-
-    // In local Vite dev/preview without Vercel serverless runtime, /api/ngo-search may return HTML or 404
-    if (!contentType.includes('application/json')) {
-      return {
-        ngos: [],
-        nextPageToken: null,
-        apiConfigured: false,
-        quotaExceeded: false,
-        networkError: false,
-      };
-    }
-
-    const data = await res.json();
-
-    if (data.quotaExceeded) {
-      return {
-        ngos: [],
-        nextPageToken: null,
-        apiConfigured: true,
-        quotaExceeded: true,
-        quotaMessage:
-          data.message || 'Google Places API quota reached. Showing available ShareBite & public NGO results.',
-        networkError: false,
-      };
-    }
-
-    if (!res.ok) {
-      return {
-        ngos: [],
-        nextPageToken: null,
+        ngos,
+        nextPageToken: data.nextPageToken || null,
         apiConfigured: Boolean(data.apiConfigured),
         quotaExceeded: false,
-        networkError: true,
-        networkMessage: data.message || 'External NGO search service is temporarily unreachable.',
+        apiErrorMessage: data.apiError ? (data.apiErrorMessage || data.message) : undefined,
+        networkError: false,
       };
     }
 
-    const ngos: IndiaNGO[] = Array.isArray(data.ngos)
-      ? data.ngos.map((item: IndiaNGO) => ({
-        ...item,
-        listingType: 'external_listing',
-        dataSource: 'google_places',
-        sourceName: 'Google Places',
-        govRegistrationVerified: false,
-      }))
-      : [];
+    const browserFallback = await fetchFromBrowserGooglePlacesFallback(params, parsed);
+    if (browserFallback && browserFallback.length > 0) {
+      return {
+        ngos: browserFallback,
+        nextPageToken: null,
+        apiConfigured: true,
+        quotaExceeded: false,
+        networkError: false,
+      };
+    }
 
     return {
-      ngos,
-      nextPageToken: data.nextPageToken || null,
-      apiConfigured: Boolean(data.apiConfigured),
+      ngos: [],
+      nextPageToken: null,
+      apiConfigured: false,
       quotaExceeded: false,
       networkError: false,
     };
@@ -1209,7 +1413,7 @@ const GENERIC_ORG_WORDS = new Set(['foundation', 'trust', 'society', 'charitable
 function filterByIntent(list: IndiaNGO[], params: NGOSearchParams, parsed: ParsedIndiaQuery): IndiaNGO[] {
   const targetState = (params.state || parsed.detectedState || '').toLowerCase();
   const targetCity = (params.city || parsed.detectedCity || '').toLowerCase();
-  const targetPin = parsed.detectedPincode || '';
+  const targetPin = (params.pincode || parsed.detectedPincode || '').trim();
   const targetCategories =
     params.categories && params.categories.length > 0
       ? params.categories
@@ -1246,7 +1450,7 @@ function filterByIntent(list: IndiaNGO[], params: NGOSearchParams, parsed: Parse
 
     if (targetPin) {
       const pinMatches = (ngo.pincode || '').includes(targetPin) || (ngo.address || '').includes(targetPin);
-      if (!pinMatches && !targetCity && !targetState) return false;
+      if (!pinMatches && !targetCity && !targetState && !(params.lat != null && params.lng != null)) return false;
     }
 
     if (targetState) {
@@ -1280,6 +1484,27 @@ function filterByIntent(list: IndiaNGO[], params: NGOSearchParams, parsed: Parse
     }
 
     if (params.onlyShareBiteRegistered && ngo.listingType !== 'sharebite_registered') {
+      return false;
+    }
+
+    if (
+      params.onlyVerifiedShareBite &&
+      !(
+        ngo.listingType === 'sharebite_registered' &&
+        (ngo.isShareBiteVerified === true || ngo.verificationStatus === 'sharebite_verified')
+      )
+    ) {
+      return false;
+    }
+
+    if (
+      params.onlyFoodAssistance &&
+      !(ngo.categories.includes('food_distribution') || ngo.acceptsFoodDonations === true)
+    ) {
+      return false;
+    }
+
+    if (params.onlyAvailable && ngo.isAvailable === false) {
       return false;
     }
 
@@ -1325,19 +1550,46 @@ function deduplicateNGOs(items: IndiaNGO[]): IndiaNGO[] {
   const byKey = new Map<string, IndiaNGO>();
   const hostToKey = new Map<string, string>();
   const placeIdToKey = new Map<string, string>();
+  const phoneToKey = new Map<string, string>();
 
   for (const item of items) {
     const nameKey = normalizeNameCityKey(item);
     const host = normalizeWebsiteHost(item.website);
-    const existingKey =
+    const phone10 = normalizePhone10(item.phone);
+    let existingKey =
       (item.placeId && placeIdToKey.get(item.placeId)) ||
       (host && hostToKey.get(host)) ||
+      (phone10 && phoneToKey.get(phone10)) ||
       (byKey.has(nameKey) ? nameKey : undefined);
+
+    if (!existingKey && item.latitude != null && item.longitude != null) {
+      const itemNormName = item.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      for (const [k, existing] of byKey.entries()) {
+        if (existing.latitude != null && existing.longitude != null) {
+          const existingNormName = existing.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const nameSimilar =
+            itemNormName.includes(existingNormName) || existingNormName.includes(itemNormName);
+          if (
+            nameSimilar &&
+            LocationService.calculateDistance(
+              item.latitude,
+              item.longitude,
+              existing.latitude,
+              existing.longitude
+            ) < 0.15
+          ) {
+            existingKey = k;
+            break;
+          }
+        }
+      }
+    }
 
     if (!existingKey) {
       byKey.set(nameKey, item);
       if (host) hostToKey.set(host, nameKey);
       if (item.placeId) placeIdToKey.set(item.placeId, nameKey);
+      if (phone10) phoneToKey.set(phone10, nameKey);
       continue;
     }
 
@@ -1369,6 +1621,7 @@ function deduplicateNGOs(items: IndiaNGO[]): IndiaNGO[] {
     byKey.set(existingKey, merged);
     if (host) hostToKey.set(host, existingKey);
     if (item.placeId) placeIdToKey.set(item.placeId, existingKey);
+    if (phone10) phoneToKey.set(phone10, existingKey);
   }
 
   return Array.from(byKey.values());
@@ -1427,20 +1680,23 @@ async function geocodeSearchQuery(
   }
 }
 
-async function searchNGOs(
+async function executeSearchNGOs(
   params: NGOSearchParams,
   signal?: AbortSignal
 ): Promise<NGOSearchResponse> {
   const parsed = parseIndiaQuery(params.query || '');
   const sourcesUsed = new Set<string>();
+  const skipExternal = Boolean(params.onlyShareBiteRegistered || params.onlyVerifiedShareBite);
 
   // If browser reports completely offline
   const isBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
   // 1. Run Supabase + Google Places Proxy in parallel
-  const [supabaseNGOs, googleResult] = await Promise.all([
-    isBrowserOffline ? Promise.resolve([] as IndiaNGO[]) : fetchFromSupabase(params, parsed),
-    params.onlyShareBiteRegistered || isBrowserOffline
+  const [supabaseRes, googleResult] = await Promise.all([
+    isBrowserOffline
+      ? Promise.resolve({ ngos: [] as IndiaNGO[], failed: true })
+      : fetchFromSupabase(params, parsed),
+    skipExternal || isBrowserOffline
       ? Promise.resolve<GoogleProxyResult>({
         ngos: [],
         nextPageToken: null,
@@ -1451,6 +1707,8 @@ async function searchNGOs(
       })
       : fetchFromGooglePlacesProxy(params, parsed, signal),
   ]);
+
+  const supabaseNGOs = supabaseRes.ngos;
 
   if (signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
@@ -1464,7 +1722,7 @@ async function searchNGOs(
   }
 
   // 2. Local Public Reference Directory (filtered strictly by parsed intent)
-  const directoryMatches = params.onlyShareBiteRegistered
+  const directoryMatches = skipExternal
     ? []
     : filterByIntent(PUBLIC_INDIA_NGO_DIRECTORY, params, parsed);
   if (directoryMatches.length > 0) {
@@ -1475,11 +1733,11 @@ async function searchNGOs(
   let osmNGOs: IndiaNGO[] = [];
   let osmNetworkFailed = false;
   const shouldQueryOsm =
-    !params.onlyShareBiteRegistered &&
+    !skipExternal &&
     !isBrowserOffline &&
     !params.pageToken &&
     (!googleResult.apiConfigured || googleResult.quotaExceeded || googleResult.ngos.length < 3) &&
-    Boolean(params.query || params.city || params.state || parsed.detectedPincode);
+    Boolean(params.query || params.city || params.state || params.pincode || parsed.detectedPincode);
 
   if (shouldQueryOsm) {
     const osmRes = await fetchFromOpenStreetMapIndia(params, parsed, signal);
@@ -1490,10 +1748,13 @@ async function searchNGOs(
     }
   }
 
-  // 4. Filter Google results for explicit user toggles (onlyGovVerified / category / state)
+  // 4. Filter Google results for explicit user toggles (onlyGovVerified / onlyFoodAssistance / category / state)
   const filteredGoogle = googleResult.ngos.filter((ngo) => {
-    if (params.onlyShareBiteRegistered) return false;
+    if (skipExternal) return false;
     if (params.onlyGovVerified && !ngo.govRegistrationVerified) return false;
+    if (params.onlyFoodAssistance && !(ngo.categories.includes('food_distribution') || ngo.acceptsFoodDonations)) {
+      return false;
+    }
     if (params.state) {
       const st = params.state.toLowerCase();
       const hay = `${ngo.state || ''} ${ngo.address || ''}`.toLowerCase();
@@ -1510,7 +1771,7 @@ async function searchNGOs(
     ...osmNGOs,
   ]);
 
-  // 6. Compute distances when coordinates are available
+  // 6. Compute distances when coordinates are available & strictly filter outside selected radius
   if (params.lat != null && params.lng != null) {
     combined = combined.map((ngo) => {
       if (ngo.latitude != null && ngo.longitude != null) {
@@ -1525,9 +1786,13 @@ async function searchNGOs(
       return ngo;
     });
 
-    if (params.radiusKm && params.radiusKm < 5000 && !parsed.detectedState && !params.state && !parsed.nameTokens.length) {
+    const enforceStrictRadius =
+      Boolean(params.strictRadius) ||
+      (!parsed.detectedState && !params.state && !parsed.nameTokens.length);
+
+    if (params.radiusKm && params.radiusKm < 5000 && enforceStrictRadius) {
       combined = combined.filter(
-        (ngo) => ngo.distanceKm == null || ngo.distanceKm <= params.radiusKm!
+        (ngo) => ngo.distanceKm != null && ngo.distanceKm <= params.radiusKm!
       );
     }
   }
@@ -1564,7 +1829,9 @@ async function searchNGOs(
   cacheNGOsInSession(combined);
 
   const networkError =
-    isBrowserOffline || (googleResult.networkError && osmNetworkFailed && combined.length === 0);
+    isBrowserOffline ||
+    ((googleResult.networkError || supabaseRes.failed) && osmNetworkFailed && combined.length === 0) ||
+    (supabaseRes.failed && googleResult.networkError && combined.length === 0);
 
   return {
     ngos: combined,
@@ -1574,12 +1841,83 @@ async function searchNGOs(
     nextPageToken: googleResult.nextPageToken,
     quotaExceeded: googleResult.quotaExceeded,
     quotaMessage: googleResult.quotaMessage,
+    googleApiWarning: googleResult.apiErrorMessage,
     networkError,
     networkMessage: networkError
       ? googleResult.networkMessage || 'Unable to connect to NGO search services. Please check your internet connection and retry.'
       : undefined,
     googleAttribution: combined.some((n) => n.dataSource === 'google_places'),
     parsedIntent: parsed,
+  };
+}
+
+async function searchNGOs(
+  params: NGOSearchParams,
+  signal?: AbortSignal
+): Promise<NGOSearchResponse> {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  // Coalesce identical in-flight requests to prevent duplicate API calls while keeping fresh status
+  const cacheKey = buildSearchCacheKey(params);
+  let promise = inflightSearchMap.get(cacheKey);
+  if (!promise) {
+    promise = executeSearchNGOs(params).finally(() => {
+      inflightSearchMap.delete(cacheKey);
+    });
+    inflightSearchMap.set(cacheKey, promise);
+  }
+
+  if (!signal) return promise;
+
+  return new Promise<NGOSearchResponse>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise!
+      .then((res) => {
+        signal.removeEventListener('abort', onAbort);
+        if (!signal.aborted) resolve(res);
+      })
+      .catch((err) => {
+        signal.removeEventListener('abort', onAbort);
+        if (!signal.aborted) reject(err);
+      });
+  });
+}
+
+function subscribeToRegisteredNGOUpdates(onChange: () => void): () => void {
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  const trigger = () => {
+    clearSearchCache();
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      onChange();
+    }, 400);
+  };
+
+  const channel = supabase
+    .channel('ngo-discovery-realtime')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'profiles' },
+      (payload) => {
+        const nextRole = String((payload.new as any)?.role || (payload.old as any)?.role || '').toLowerCase();
+        if (!nextRole || ['ngo', 'acceptor', 'receiver'].includes(nextRole)) {
+          trigger();
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'food_drive_events' },
+      () => trigger()
+    )
+    .subscribe();
+
+  return () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    void supabase.removeChannel(channel).catch(() => {});
   };
 }
 
@@ -1608,6 +1946,7 @@ async function getNGOById(id: string, signal?: AbortSignal): Promise<IndiaNGO | 
         .from('profiles')
         .select('id, organization_name, full_name, bio, address, city, latitude, longitude, phone, operating_hours, is_verified, avatar_url, updated_at')
         .eq('id', uuid)
+        .in('role', ['ngo', 'acceptor', 'receiver'])
         .in('role', ['ngo', 'acceptor'])
         .maybeSingle();
 
@@ -1779,4 +2118,6 @@ export const NGODiscoveryService = {
   saveRecentSearch,
   removeRecentSearch,
   clearRecentSearches,
+  subscribeToRegisteredNGOUpdates,
+  clearSearchCache,
 };
