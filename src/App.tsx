@@ -169,8 +169,13 @@ function AppLoading() {
 function RootRoute() {
   const location = useLocation();
 
-  // If Supabase returned with an OAuth access_token in the hash or code in search params
-  if (location.hash.includes('access_token=') || location.search.includes('code=')) {
+  // If Supabase returned with an OAuth access_token, PKCE code, or OAuth error on root
+  if (
+    location.hash.includes('access_token=') ||
+    location.search.includes('code=') ||
+    location.search.includes('error_code=') ||
+    location.hash.includes('error=')
+  ) {
     return <Navigate to={`/auth/callback${location.search}${location.hash}`} replace />;
   }
 

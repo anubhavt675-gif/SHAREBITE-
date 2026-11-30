@@ -766,6 +766,34 @@ async function openContext(browser, backend, profile) {
     check(3, 'Strict login role verification rejects non-Community role cleanly without role switching',
       mismatchText.includes('Food Donor') && pubPage.url().includes('/login/community')
     );
+
+    // Regression check: bad_oauth_state recovery retains community portal route & unblocks PublicOnlyRoute
+    await pubPage.evaluate(() => {
+      localStorage.setItem('sharebite_oauth_role', 'community');
+    });
+    await pubPage.goto(
+      `${baseUrl}/auth/callback?error=invalid_request&error_code=bad_oauth_state&error_description=OAuth+state+not+found+or+expired`,
+      { waitUntil: 'networkidle0' }
+    );
+    await sleep(300);
+    const oauthErrText = await pubPage.evaluate(() => document.body.innerText);
+    const hasRecoveryBtns =
+      oauthErrText.includes('Continue with Google Again') &&
+      oauthErrText.includes('Google sign-in session expired');
+    await pubPage.evaluate(() => {
+      const link = Array.from(document.querySelectorAll('a')).find((a) =>
+        (a.textContent || '').includes('Back to Login')
+      );
+      if (link) link.click();
+    });
+    await sleep(400);
+    const postRecoveryText = await pubPage.evaluate(() => document.body.innerText);
+    check(21, 'bad_oauth_state error shows Google retry & returns cleanly to /login/community without PublicOnlyRoute freeze',
+      hasRecoveryBtns &&
+      pubPage.url().includes('/login/community') &&
+      postRecoveryText.includes('Log In to Community Portal')
+    );
+
     await pubCtx.close();
 
     // 2. Authenticated Community Member Context

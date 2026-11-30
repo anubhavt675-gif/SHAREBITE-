@@ -251,6 +251,7 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
 
       if (
         (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') &&
+        Boolean(session?.user) &&
         (AuthService.isLoginInFlight() || window.location.pathname === '/auth/callback')
       ) {
         return;
@@ -349,17 +350,42 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
   }, []);
 
   const handleOAuthCallback = useCallback(async () => {
-    const u = await AuthService.handleOAuthCallback();
-    ++requestSeqRef.current;
-    if (activeUserIdRef.current && activeUserIdRef.current !== u.id) {
-      onSessionResetRef.current?.();
+    try {
+      const u = await AuthService.handleOAuthCallback();
+      ++requestSeqRef.current;
+      if (activeUserIdRef.current && activeUserIdRef.current !== u.id) {
+        onSessionResetRef.current?.();
+      }
+      activeUserIdRef.current = u.id;
+      lastProfileSyncAtRef.current = Date.now();
+      setUserIfChanged(u);
+      setAuthError(null);
+      setAuthStatus('authenticated');
+      return u;
+    } catch (err) {
+      ++requestSeqRef.current;
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (!data.session?.user && mountedRef.current) {
+          activeUserIdRef.current = null;
+          authenticatedUserRef.current = null;
+          lastProfileSyncAtRef.current = 0;
+          setUser(null);
+          setAuthError(null);
+          setAuthStatus('unauthenticated');
+        }
+      } catch {
+        if (mountedRef.current) {
+          activeUserIdRef.current = null;
+          authenticatedUserRef.current = null;
+          lastProfileSyncAtRef.current = 0;
+          setUser(null);
+          setAuthError(null);
+          setAuthStatus('unauthenticated');
+        }
+      }
+      throw err;
     }
-    activeUserIdRef.current = u.id;
-    lastProfileSyncAtRef.current = Date.now();
-    setUserIfChanged(u);
-    setAuthError(null);
-    setAuthStatus('authenticated');
-    return u;
   }, [setUserIfChanged]);
 
   const logout = useCallback(async () => {

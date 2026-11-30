@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Loader2, AlertCircle, ArrowRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { getRoleDashboardPath } from '../../services/auth';
+import { getPendingOAuthRole, getRoleDashboardPath } from '../../services/auth';
 import { supabase } from '../../lib/supabase';
 import leafTopLeft from '../../assets/leaf_top_left.png';
 import authLeavesTopRight from '../../assets/auth_leaves_top_right.png';
@@ -15,26 +15,42 @@ function getInitialOAuthError(): string | null {
     : window.location.hash;
   const hashParams = new URLSearchParams(hash);
   const errorParam = searchParams.get('error') || hashParams.get('error');
+  const errorCode = searchParams.get('error_code') || hashParams.get('error_code');
   const errorDesc = searchParams.get('error_description') || hashParams.get('error_description');
-  if (!errorParam) return null;
-  return errorDesc || errorParam || 'Authentication was cancelled or denied.';
+  if (!errorParam && !errorCode) return null;
+  return errorDesc || errorCode || errorParam || 'Authentication was cancelled or denied.';
+}
+
+function formatOAuthError(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.includes('bad_oauth_state') || lower.includes('oauth state not found or expired')) {
+    return 'Your Google sign-in session expired (this happens if the browser Back button was pressed or the sign-in tab stayed open too long). Please click "Continue with Google Again" below to start a fresh login.';
+  }
+  return raw;
 }
 
 export default function AuthCallbackPage() {
-  const { handleOAuthCallback } = useAuth();
+  const { handleOAuthCallback, signInWithGoogle } = useAuth();
   const navigate = useNavigate();
-  const [error, setError] = useState<string | null>(() => getInitialOAuthError());
-  const [attempting, setAttempting] = useState(() => getInitialOAuthError() === null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempting, setAttempting] = useState(true);
+  const [retryingGoogle, setRetryingGoogle] = useState(false);
 
-  const intendedRoleParam = new URLSearchParams(window.location.search).get('intended_role');
-  const intendedRegisterPath =
-    intendedRoleParam === 'community'
-      ? '/register/community'
-      : intendedRoleParam === 'rider'
-      ? '/register/rider'
-      : intendedRoleParam === 'ngo' || intendedRoleParam === 'acceptor'
-      ? '/register/acceptor'
-      : '/register';
+  const pendingRole = getPendingOAuthRole();
+  const oauthRetryRole: 'donor' | 'acceptor' | 'rider' | 'community' =
+    pendingRole === 'ngo'
+      ? 'acceptor'
+      : pendingRole && pendingRole !== 'admin'
+      ? pendingRole
+      : 'donor';
+  const intendedLoginPath =
+    pendingRole === 'community'
+      ? '/login/community'
+      : pendingRole === 'rider'
+      ? '/login/rider'
+      : pendingRole === 'ngo'
+      ? '/login/acceptor'
+      : '/login/donor';
 
   const isRoleMismatch = Boolean(error && error.includes('ROLE_MISMATCH:'));
   const displayError = error ? error.replace(/^ROLE_MISMATCH:\s*/, '') : null;
@@ -42,18 +58,29 @@ export default function AuthCallbackPage() {
   const mismatchPortalPath = mismatchPortalMatch ? mismatchPortalMatch[1] : null;
 
   useEffect(() => {
-    if (error) return;
     let mounted = true;
     const searchParams = new URLSearchParams(window.location.search);
 
     async function processAuth() {
       try {
+        const initialUrlError = getInitialOAuthError();
         const code = searchParams.get('code');
-        if (code) {
+        const { data: preSession } = await supabase.auth.getSession();
+
+        if (code && !preSession.session) {
           const { error: exchangeErr } = await supabase.auth.exchangeCodeForSession(code);
           if (exchangeErr) {
             console.warn('exchangeCodeForSession warning:', exchangeErr.message);
           }
+        }
+
+        const { data: postSession } = await supabase.auth.getSession();
+        if (initialUrlError && !postSession.session) {
+          if (mounted) {
+            setError(formatOAuthError(initialUrlError));
+            setAttempting(false);
+          }
+          return;
         }
 
         const timeoutPromise = new Promise<{ timeout: true }>((resolve) =>
@@ -88,8 +115,10 @@ export default function AuthCallbackPage() {
         console.error('OAuth callback failed:', err);
         if (mounted) {
           setError(
-            err?.message ||
-            'Google authentication could not be completed. Please sign in with your email or try again.'
+            formatOAuthError(
+              err?.message ||
+              'Google authentication could not be completed. Please sign in with your email or try again.'
+            )
           );
           setAttempting(false);
         }
@@ -101,7 +130,22 @@ export default function AuthCallbackPage() {
     return () => {
       mounted = false;
     };
-  }, [error, handleOAuthCallback, navigate]);
+  }, [handleOAuthCallback, navigate]);
+
+  const handleRetryGoogle = async () => {
+    setRetryingGoogle(true);
+    setError(null);
+    try {
+      await signInWithGoogle(oauthRetryRole);
+    } catch (err: any) {
+      setError(
+        formatOAuthError(
+          err?.message || 'Google authentication is unavailable right now. Please sign in with email & password.'
+        )
+      );
+      setRetryingGoogle(false);
+    }
+  };
 
   return (
     <div className={styles.page}>
@@ -145,12 +189,27 @@ export default function AuthCallbackPage() {
                     <>
                       <button
                         type="button"
-                        onClick={() => navigate(intendedRegisterPath, { replace: true })}
+                        onClick={handleRetryGoogle}
+                        disabled={retryingGoogle}
                         className={styles.submitBtn}
                       >
-                        <span>Use Another Google Account or Email</span>
-                        <ArrowRight size={16} />
+                        {retryingGoogle ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <>
+                            <span>Sign In with Another Google Account</span>
+                            <ArrowRight size={16} />
+                          </>
+                        )}
                       </button>
+
+                      <Link
+                        to={intendedLoginPath}
+                        className={styles.googleBtn}
+                        style={{ textDecoration: 'none', justifyContent: 'center' }}
+                      >
+                        <span>Sign In with Email &amp; Password</span>
+                      </Link>
 
                       {mismatchPortalPath && (
                         <Link
@@ -166,19 +225,26 @@ export default function AuthCallbackPage() {
                     <>
                       <button
                         type="button"
-                        onClick={() => navigate('/dashboard')}
+                        onClick={handleRetryGoogle}
+                        disabled={retryingGoogle}
                         className={styles.submitBtn}
                       >
-                        <span>Proceed to Dashboard</span>
-                        <ArrowRight size={16} />
+                        {retryingGoogle ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <>
+                            <span>Continue with Google Again</span>
+                            <ArrowRight size={16} />
+                          </>
+                        )}
                       </button>
 
                       <Link
-                        to={intendedRegisterPath}
+                        to={intendedLoginPath}
                         className={styles.googleBtn}
                         style={{ textDecoration: 'none', justifyContent: 'center' }}
                       >
-                        <span>Sign In with Email &amp; Password</span>
+                        <span>Back to Login &amp; Sign Up</span>
                       </Link>
                     </>
                   )}

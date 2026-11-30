@@ -6,7 +6,7 @@ import {
   Search, Users, HeartHandshake, Sparkles, Bell, Zap, ClipboardCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { getRoleDashboardPath } from '../../services/auth';
+import { AuthService, getRoleDashboardPath } from '../../services/auth';
 import communityPhoto from '../../assets/community_member_photo.jpg';
 import leafTopLeft from '../../assets/leaf_tl_pure.png';
 import leafBottomLeft from '../../assets/leaf_bl_pure.png';
@@ -73,18 +73,41 @@ export default function CommunityAuthPage({ initialMode = 'register' }: Communit
   const [error, setError] = useState<string | null>(null);
   const [mismatchRedirect, setMismatchRedirect] = useState<{ path: string; label: string } | null>(null);
   const [createdSuccess, setCreatedSuccess] = useState(false);
+  const [needsEmailConfirm, setNeedsEmailConfirm] = useState(false);
+  const [suggestRegister, setSuggestRegister] = useState(false);
+  const [resendStatus, setResendStatus] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
 
   const handleModeSwitch = (nextMode: 'register' | 'login') => {
     setError(null);
     setMismatchRedirect(null);
     setCreatedSuccess(false);
+    setNeedsEmailConfirm(false);
+    setSuggestRegister(false);
+    setResendStatus(null);
     setMode(nextMode);
     navigate(nextMode === 'login' ? '/login/community' : '/register/community', { replace: true });
+  };
+
+  const handleResendConfirmation = async () => {
+    setResendStatus(null);
+    setResending(true);
+    try {
+      await AuthService.resendConfirmationEmail(email.trim(), 'community');
+      setResendStatus('Verification email resent! Please check your Inbox and Spam folder.');
+    } catch (err: any) {
+      setResendStatus(err?.message || 'Could not resend verification email. Please wait a moment and try again.');
+    } finally {
+      setResending(false);
+    }
   };
 
   const handleGoogleSignIn = async () => {
     setError(null);
     setMismatchRedirect(null);
+    setNeedsEmailConfirm(false);
+    setSuggestRegister(false);
+    setResendStatus(null);
     setGoogleLoading(true);
     try {
       await signInWithGoogle('community');
@@ -104,6 +127,9 @@ export default function CommunityAuthPage({ initialMode = 'register' }: Communit
     e.preventDefault();
     setError(null);
     setMismatchRedirect(null);
+    setNeedsEmailConfirm(false);
+    setSuggestRegister(false);
+    setResendStatus(null);
 
     if (mode === 'login') {
       if (!email.trim() || !password) {
@@ -117,6 +143,7 @@ export default function CommunityAuthPage({ initialMode = 'register' }: Communit
         if (dest) navigate(dest, { replace: true });
       } catch (err: any) {
         const msg = err?.message || 'Login failed. Please verify your credentials.';
+        const lowerMsg = msg.toLowerCase();
         if (msg.includes('ROLE_MISMATCH:')) {
           const match = msg.match(/portal at (\/login\/[a-z]+)/);
           const redirectPath = match ? match[1] : '/login';
@@ -127,6 +154,16 @@ export default function CommunityAuthPage({ initialMode = 'register' }: Communit
             : 'Food Donor Portal';
           setMismatchRedirect({ path: redirectPath, label: readable });
           setError(msg.replace('ROLE_MISMATCH: ', ''));
+        } else if (lowerMsg.includes('email not confirmed')) {
+          setNeedsEmailConfirm(true);
+          setError(
+            'Your email address has not been verified yet. Please click the confirmation link sent to your email (check Spam too), or use "Continue with Google" for instant sign-in.'
+          );
+        } else if (lowerMsg.includes('invalid login credentials')) {
+          setSuggestRegister(true);
+          setError(
+            'Incorrect email or password — or you have not created a Community Member account with this email yet (Donor, Rider, and NGO accounts are separate).'
+          );
         } else {
           setError(msg);
         }
@@ -177,6 +214,17 @@ export default function CommunityAuthPage({ initialMode = 'register' }: Communit
         const dest = getRoleDashboardPath(res.user.role);
         if (dest) navigate(dest, { replace: true });
         return;
+      }
+
+      try {
+        const loggedIn = await login(email.trim(), password, 'community');
+        const dest = getRoleDashboardPath(loggedIn.role);
+        if (dest) {
+          navigate(dest, { replace: true });
+          return;
+        }
+      } catch {
+        // Email confirmation is required before first login
       }
 
       setCreatedSuccess(true);
@@ -358,6 +406,30 @@ export default function CommunityAuthPage({ initialMode = 'register' }: Communit
                       Go to {mismatchRedirect.label} <ArrowRight size={12} />
                     </button>
                   )}
+                  {needsEmailConfirm && (
+                    <button
+                      type="button"
+                      className={styles.mismatchBtn}
+                      onClick={handleResendConfirmation}
+                      disabled={resending}
+                    >
+                      {resending ? 'Sending...' : 'Resend Verification Email'}
+                    </button>
+                  )}
+                  {suggestRegister && (
+                    <button
+                      type="button"
+                      className={styles.mismatchBtn}
+                      onClick={() => handleModeSwitch('register')}
+                    >
+                      Create Community Account →
+                    </button>
+                  )}
+                  {resendStatus && (
+                    <div style={{ marginTop: 6, fontSize: '0.78rem', color: '#194d3a', fontWeight: 600 }}>
+                      {resendStatus}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -368,15 +440,32 @@ export default function CommunityAuthPage({ initialMode = 'register' }: Communit
                 <div>
                   <strong>Community Account Created!</strong>
                   <p style={{ margin: '4px 0 0' }}>
-                    Please verify your email address if prompted, then log in to access the Community Member Portal.
+                    Please click the verification link sent to <strong>{email}</strong> (check Spam too), then log in to access the Community Member Portal.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => handleModeSwitch('login')}
-                    className={styles.proceedBtn}
-                  >
-                    Proceed to Log In →
-                  </button>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                    <button
+                      type="button"
+                      onClick={() => handleModeSwitch('login')}
+                      className={styles.proceedBtn}
+                      style={{ marginTop: 0 }}
+                    >
+                      Proceed to Log In →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResendConfirmation}
+                      disabled={resending}
+                      className={styles.mismatchBtn}
+                      style={{ marginTop: 0 }}
+                    >
+                      {resending ? 'Sending...' : 'Resend Verification Email'}
+                    </button>
+                  </div>
+                  {resendStatus && (
+                    <div style={{ marginTop: 8, fontSize: '0.78rem', fontWeight: 600 }}>
+                      {resendStatus}
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (

@@ -8,6 +8,36 @@ const LEGACY_ROLE_OVERRIDE_KEY = 'sharebite_active_role_override';
 const COMMUNITY_IMPACT_CACHE_KEY = 'sharebite_community_impact';
 const PROFILE_FETCH_TIMEOUT_MS = 10000;
 
+/**
+ * Resolves the intended portal role for an in-flight OAuth or email verification
+ * flow from URL parameters or local/session storage (ignoring admin).
+ */
+export function getPendingOAuthRole(): CanonicalRole | null {
+  try {
+    const urlRole = new URLSearchParams(window.location.search).get('intended_role');
+    const storedRole =
+      urlRole ||
+      localStorage.getItem(OAUTH_ROLE_KEY) ||
+      sessionStorage.getItem(OAUTH_ROLE_KEY);
+    const parsed = normalizeRole(storedRole);
+    return parsed && parsed !== 'admin' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Clears persisted OAuth portal role state once an OAuth callback succeeds.
+ */
+export function clearPendingOAuthRole(): void {
+  try {
+    localStorage.removeItem(OAUTH_ROLE_KEY);
+    sessionStorage.removeItem(OAUTH_ROLE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 let isVerifyingLogin = false;
 
 export type ProfileLoadResult =
@@ -369,6 +399,7 @@ export const AuthService = {
       email: cleanEmail,
       password: data.password,
       options: {
+        emailRedirectTo: `${window.location.origin}/auth/callback?intended_role=${encodeURIComponent(effectiveRole)}`,
         data: {
           full_name: data.name,
           phone: data.phone,
@@ -483,6 +514,24 @@ export const AuthService = {
     return { user: pendingUser, sessionExists };
   },
 
+  async resendConfirmationEmail(email: string, role: CanonicalRole = 'community'): Promise<void> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      throw new Error('Please enter your email address first so we can resend the verification link.');
+    }
+    const safeRole: CanonicalRole = role === 'admin' ? 'community' : role;
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+      options: {
+        emailRedirectTo: `${window.location.origin}/auth/callback?intended_role=${encodeURIComponent(safeRole)}`,
+      },
+    });
+    if (error) {
+      throw new Error(error.message || 'Could not resend verification email. Please wait a moment and try again.');
+    }
+  },
+
   async signInWithGoogle(intendedRole: 'donor' | 'acceptor' | 'rider' | 'community'): Promise<void> {
     const canonical = normalizeRole(intendedRole);
     const effectiveRole: CanonicalRole = canonical && canonical !== 'admin' ? canonical : 'donor';
@@ -520,6 +569,21 @@ export const AuthService = {
         activeUser = sessionData.session.user;
       }
 
+      const hasCallbackParams =
+        window.location.hash.includes('access_token') ||
+        window.location.search.includes('code=');
+      if (!activeUser && hasCallbackParams) {
+        const deadline = Date.now() + 2500;
+        while (!activeUser && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          const { data: polled } = await supabase.auth.getSession();
+          if (polled.session?.user) {
+            activeUser = polled.session.user;
+            break;
+          }
+        }
+      }
+
       if (!activeUser) {
         const { data: userData } = await supabase.auth.getUser();
         if (userData.user) activeUser = userData.user;
@@ -529,23 +593,11 @@ export const AuthService = {
         throw new Error('Authentication session was not found. Please sign in with your email & password.');
       }
 
-      let rawIntendedRole: string | null = null;
-      try {
-        const urlRole = new URLSearchParams(window.location.search).get('intended_role');
-        rawIntendedRole =
-          urlRole ||
-          localStorage.getItem(OAUTH_ROLE_KEY) ||
-          sessionStorage.getItem(OAUTH_ROLE_KEY);
-        localStorage.removeItem(OAUTH_ROLE_KEY);
-        sessionStorage.removeItem(OAUTH_ROLE_KEY);
-      } catch {
-        rawIntendedRole = null;
-      }
+      const parsedIntended = getPendingOAuthRole();
 
       // 1. Load authoritative DB profile without overriding or auto-switching roles
       clearLegacyAuthCaches();
       const existingResult = await this.fetchAuthoritativeProfile(activeUser.id);
-      const parsedIntended = normalizeRole(rawIntendedRole);
 
       if (existingResult.status === 'ok') {
         const actualCanonical = normalizeRole(existingResult.user.role);
@@ -570,6 +622,7 @@ export const AuthService = {
             if (!initRoleErr) {
               const refreshed = await this.fetchAuthoritativeProfile(activeUser.id);
               if (refreshed.status === 'ok') {
+                clearPendingOAuthRole();
                 return refreshed.user;
               }
             }
@@ -582,6 +635,7 @@ export const AuthService = {
             `ROLE_MISMATCH: Your account (${activeUser.email || 'this email'}) is already registered as a "${label}". Each ShareBite email belongs to one role — please use another Google/email account for this portal, or log in via the ${label} portal at ${portal}.`
           );
         }
+        clearPendingOAuthRole();
         return existingResult.user;
       }
       if (existingResult.status === 'error') {
@@ -636,6 +690,7 @@ export const AuthService = {
 
       const createdResult = await this.fetchAuthoritativeProfile(activeUser.id);
       if (createdResult.status === 'ok') {
+        clearPendingOAuthRole();
         return createdResult.user;
       }
 
