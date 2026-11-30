@@ -500,7 +500,7 @@ export const AuthService = {
         redirectTo: `${window.location.origin}/auth/callback?intended_role=${encodeURIComponent(effectiveRole)}`,
         queryParams: {
           access_type: 'offline',
-          prompt: 'consent',
+          prompt: 'select_account',
         },
       },
     });
@@ -556,11 +556,30 @@ export const AuthService = {
           actualCanonical !== 'admin' &&
           parsedIntended !== actualCanonical
         ) {
+          // Brand-new Google OAuth signups default to 'donor' inside handle_new_user() because
+          // Google OAuth metadata has no initial role. Allow safe one-time initialization for fresh accounts.
+          const hasExplicitSignupRole = Boolean(activeUser.user_metadata?.role);
+          const createdMs = activeUser.created_at ? new Date(activeUser.created_at).getTime() : 0;
+          const isFreshOAuthAccount =
+            !hasExplicitSignupRole && createdMs > 0 && Date.now() - createdMs < 10 * 60 * 1000;
+
+          if (isFreshOAuthAccount && actualCanonical === 'donor') {
+            const { error: initRoleErr } = await supabase.rpc('complete_initial_oauth_role', {
+              p_intended_role: parsedIntended,
+            });
+            if (!initRoleErr) {
+              const refreshed = await this.fetchAuthoritativeProfile(activeUser.id);
+              if (refreshed.status === 'ok') {
+                return refreshed.user;
+              }
+            }
+          }
+
           clearLegacyAuthCaches();
           await supabase.auth.signOut({ scope: 'local' }).catch(() => { });
           const { label, portal } = getReadableRoleAndPortal(actualCanonical);
           throw new Error(
-            `ROLE_MISMATCH: Your account is registered as a "${label}". Please log in via the ${label} portal at ${portal}.`
+            `ROLE_MISMATCH: Your account (${activeUser.email || 'this email'}) is already registered as a "${label}". Each ShareBite email belongs to one role — please use another Google/email account for this portal, or log in via the ${label} portal at ${portal}.`
           );
         }
         return existingResult.user;

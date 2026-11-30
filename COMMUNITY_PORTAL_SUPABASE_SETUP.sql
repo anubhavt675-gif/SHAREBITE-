@@ -74,6 +74,114 @@ end;
 $$;
 grant execute on function public.is_auth_ngo_or_admin() to authenticated;
 
+-- Safe One-Time Initial OAuth Role Assignment (for fresh Google OAuth signups only)
+create or replace function public.prevent_profile_privilege_escalation()
+returns trigger
+security definer
+set search_path = public
+language plpgsql as $$
+begin
+  if auth.uid() is not null
+     and coalesce(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+     and coalesce(public.get_auth_user_role(), '') <> 'admin'
+  then
+    if new.role is distinct from old.role
+       and coalesce(current_setting('app.allow_initial_oauth_role', true), '') <> 'on'
+    then
+      raise exception 'Permission denied: users cannot modify their own role'
+        using errcode = '42501';
+    end if;
+
+    if new.is_verified is distinct from old.is_verified
+       or new.verification_status is distinct from old.verification_status then
+      raise exception 'Permission denied: only administrators can modify verification status'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace function public.complete_initial_oauth_role(p_intended_role text)
+returns public.profiles
+security definer
+set search_path = public, auth
+language plpgsql as $$
+declare
+  v_uid uuid := auth.uid();
+  v_created_at timestamptz;
+  v_meta jsonb;
+  v_raw text := lower(trim(coalesce(p_intended_role, '')));
+  v_safe_role text;
+  v_profile public.profiles%rowtype;
+begin
+  if v_uid is null then
+    raise exception 'UNAUTHORIZED: Authentication required.';
+  end if;
+
+  v_safe_role := case v_raw
+    when 'community' then 'community'
+    when 'rider'     then 'rider'
+    when 'ngo'       then 'ngo'
+    when 'acceptor'  then 'ngo'
+    when 'donor'     then 'donor'
+    else null
+  end;
+
+  if v_safe_role is null then
+    raise exception 'INVALID_ROLE: Unsupported role "%".', p_intended_role;
+  end if;
+
+  select created_at, raw_user_meta_data
+  into v_created_at, v_meta
+  from auth.users
+  where id = v_uid;
+
+  if not found then
+    raise exception 'NOT_FOUND: Auth user record missing.';
+  end if;
+
+  if nullif(trim(coalesce(v_meta->>'role', '')), '') is not null
+     or v_created_at < now() - interval '10 minutes'
+     or exists (select 1 from public.food_listings where donor_id = v_uid)
+     or exists (select 1 from public.ngo_claims where ngo_id = v_uid)
+     or exists (select 1 from public.delivery_tasks where donor_id = v_uid or ngo_id = v_uid)
+     or exists (select 1 from public.riders where user_id = v_uid)
+  then
+    raise exception 'ROLE_LOCKED: Initial role cannot be changed for existing accounts.';
+  end if;
+
+  perform set_config('app.allow_initial_oauth_role', 'on', true);
+
+  update public.profiles
+  set role = v_safe_role::public.user_role,
+      updated_at = now()
+  where id = v_uid
+  returning * into v_profile;
+
+  update auth.users
+  set raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || jsonb_build_object('role', v_safe_role)
+  where id = v_uid;
+
+  if v_safe_role = 'rider' then
+    insert into public.riders (user_id, name, phone, is_online, is_available, id_verified)
+    values (
+      v_uid,
+      coalesce(nullif(v_profile.full_name, ''), 'ShareBite Rider'),
+      coalesce(v_profile.phone, ''),
+      false,
+      true,
+      false
+    )
+    on conflict (user_id) do nothing;
+  end if;
+
+  return v_profile;
+end;
+$$;
+grant execute on function public.complete_initial_oauth_role(text) to authenticated;
+
 -- ─── 3. Extend Profiles & Conversations Safely ────────────────────────────────
 alter table public.profiles
   add column if not exists pincode text,

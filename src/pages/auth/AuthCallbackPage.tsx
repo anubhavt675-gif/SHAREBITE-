@@ -26,6 +26,21 @@ export default function AuthCallbackPage() {
   const [error, setError] = useState<string | null>(() => getInitialOAuthError());
   const [attempting, setAttempting] = useState(() => getInitialOAuthError() === null);
 
+  const intendedRoleParam = new URLSearchParams(window.location.search).get('intended_role');
+  const intendedRegisterPath =
+    intendedRoleParam === 'community'
+      ? '/register/community'
+      : intendedRoleParam === 'rider'
+      ? '/register/rider'
+      : intendedRoleParam === 'ngo' || intendedRoleParam === 'acceptor'
+      ? '/register/acceptor'
+      : '/register';
+
+  const isRoleMismatch = Boolean(error && error.includes('ROLE_MISMATCH:'));
+  const displayError = error ? error.replace(/^ROLE_MISMATCH:\s*/, '') : null;
+  const mismatchPortalMatch = error ? error.match(/portal at (\/login\/[a-z]+)/) : null;
+  const mismatchPortalPath = mismatchPortalMatch ? mismatchPortalMatch[1] : null;
+
   useEffect(() => {
     if (error) return;
     let mounted = true;
@@ -119,29 +134,54 @@ export default function AuthCallbackPage() {
                   <AlertCircle size={46} style={{ margin: '0 auto' }} />
                 </div>
                 <h2 className={styles.cardHeadline} style={{ fontSize: '1.45rem', marginBottom: 8 }}>
-                  Authentication Status
+                  {isRoleMismatch ? 'Account Already Registered Under Another Role' : 'Authentication Status'}
                 </h2>
                 <p className={styles.cardSubtext} style={{ color: '#991B1B', marginBottom: 20 }}>
-                  {error}
+                  {displayError}
                 </p>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/dashboard')}
-                    className={styles.submitBtn}
-                  >
-                    <span>Proceed to Dashboard</span>
-                    <ArrowRight size={16} />
-                  </button>
+                  {isRoleMismatch ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => navigate(intendedRegisterPath, { replace: true })}
+                        className={styles.submitBtn}
+                      >
+                        <span>Use Another Google Account or Email</span>
+                        <ArrowRight size={16} />
+                      </button>
 
-                  <Link
-                    to="/register"
-                    className={styles.googleBtn}
-                    style={{ textDecoration: 'none', justifyContent: 'center' }}
-                  >
-                    <span>Sign In with Email & Password</span>
-                  </Link>
+                      {mismatchPortalPath && (
+                        <Link
+                          to={mismatchPortalPath}
+                          className={styles.googleBtn}
+                          style={{ textDecoration: 'none', justifyContent: 'center' }}
+                        >
+                          <span>Go to Registered Portal Login</span>
+                        </Link>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/dashboard')}
+                        className={styles.submitBtn}
+                      >
+                        <span>Proceed to Dashboard</span>
+                        <ArrowRight size={16} />
+                      </button>
+
+                      <Link
+                        to={intendedRegisterPath}
+                        className={styles.googleBtn}
+                        style={{ textDecoration: 'none', justifyContent: 'center' }}
+                      >
+                        <span>Sign In with Email &amp; Password</span>
+                      </Link>
+                    </>
+                  )}
                 </div>
               </>
             ) : (
