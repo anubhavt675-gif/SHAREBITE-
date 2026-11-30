@@ -226,7 +226,7 @@ export const CommunityPortalService = {
         const { count } = await supabase
           .from('profiles')
           .select('id', { count: 'exact', head: true })
-          .in('role', ['ngo', 'acceptor', 'receiver'])
+          .in('role', ['ngo', 'acceptor'])
           .eq('is_verified', true);
         verifiedNgosCount = Number(count || 0);
       } catch {
@@ -284,7 +284,7 @@ export const CommunityPortalService = {
         .select(
           'id, organization_name, full_name, city, address, organization_description, bio, preferred_food_types, operating_hours, daily_capacity, service_radius_km, is_verified, verification_status, avatar_url, latitude, longitude'
         )
-        .in('role', ['ngo', 'acceptor', 'receiver'])
+        .in('role', ['ngo', 'acceptor'])
         .limit(100);
 
       if (profileErr || !Array.isArray(profileRows)) {

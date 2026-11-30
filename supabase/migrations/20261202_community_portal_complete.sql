@@ -968,7 +968,7 @@ begin
     for v_ngo in
       select id
       from public.profiles
-      where role in ('ngo', 'acceptor', 'receiver')
+      where role::text in ('ngo', 'acceptor', 'receiver')
         and id <> v_uid
         and (
           nullif(v_req.city, '') is null
@@ -1373,7 +1373,7 @@ begin
 
   for v_member in
     select id from public.profiles
-    where role = 'community'
+    where role::text = 'community'
       and (nullif(v_ev.city, '') is null or lower(coalesce(city, '')) = lower(v_ev.city))
     order by created_at desc
     limit 25
@@ -1598,7 +1598,7 @@ begin
   else
     for v_ngo in
       select id from public.profiles
-      where role in ('ngo', 'acceptor', 'receiver')
+      where role::text in ('ngo', 'acceptor', 'receiver')
         and (nullif(v_app.city, '') is null or lower(coalesce(city, '')) = lower(v_app.city) or is_verified = true)
       order by is_verified desc
       limit 10
@@ -1868,7 +1868,7 @@ begin
 
   for v_ngo in
     select id from public.profiles
-    where role in ('ngo', 'acceptor', 'receiver')
+    where role::text in ('ngo', 'acceptor', 'receiver')
       and (
         v_rep.assigned_ngo_id is not null and id = v_rep.assigned_ngo_id
         or (v_rep.assigned_ngo_id is null and (nullif(v_rep.city, '') is null or lower(coalesce(city, '')) = lower(v_rep.city) or is_verified = true))
@@ -1986,7 +1986,7 @@ begin
 
   if not exists (
     select 1 from public.profiles
-    where id = v_ngo_id and role in ('ngo', 'acceptor', 'receiver')
+    where id = v_ngo_id and role::text in ('ngo', 'acceptor', 'receiver')
   ) then
     raise exception 'INVALID_NGO: Selected user is not a registered ShareBite NGO.';
   end if;
@@ -2152,7 +2152,7 @@ begin
   select count(*)
   into v_verified_ngos_count
   from public.profiles
-  where role in ('ngo', 'acceptor', 'receiver')
+  where role::text in ('ngo', 'acceptor', 'receiver')
     and (is_verified = true or verification_status = 'verified');
 
   return jsonb_build_object(
@@ -2243,7 +2243,7 @@ stable as $$
         where fde.ngo_id = p.id and fde.status in ('upcoming', 'ongoing')
       ) as active_drives_count
     from public.profiles p
-    where p.role in ('ngo', 'acceptor', 'receiver')
+    where p.role::text in ('ngo', 'acceptor', 'receiver')
       and (not p_only_verified or coalesce(p.is_verified, false) = true or p.verification_status = 'verified')
       and (nullif(trim(coalesce(p_city, '')), '') is null or lower(coalesce(p.city, '')) like '%' || lower(trim(p_city)) || '%')
       and (
