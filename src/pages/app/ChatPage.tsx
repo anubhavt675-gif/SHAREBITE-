@@ -8,6 +8,7 @@ import {
   CheckCheck,
   ArrowLeft,
   ShieldCheck,
+  ShieldAlert,
   Lock,
   Loader2,
   MapPin,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { normalizeRole } from '../../services/auth';
+import { CommunityPortalService } from '../../services/communityPortal';
 import {
   ChatService,
   MAX_CHAT_MESSAGE_LENGTH,
@@ -47,6 +49,12 @@ const NGO_QUICK_MESSAGES = [
   'Please share the pickup/handover gate details.',
   'Our volunteer is on the way for direct collection.',
   'Thank you! We will record receipt upon handover.',
+];
+
+const COMMUNITY_QUICK_MESSAGES = [
+  'Hello, I wanted to check on my food support request.',
+  'I can pick up the arranged meals from your center.',
+  'Thank you so much for your help!',
 ];
 
 const DELIVERY_STATUS_LABELS: Record<string, string> = {
@@ -83,6 +91,10 @@ export default function ChatPage() {
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
   const [typingPartner, setTypingPartner] = useState<string | null>(null);
+  const [safetyModalOpen, setSafetyModalOpen] = useState(false);
+  const [safetyAction, setSafetyAction] = useState<'block' | 'report' | 'block_and_report'>('report');
+  const [safetyReason, setSafetyReason] = useState('');
+  const [safetySaving, setSafetySaving] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const sendingRef = useRef(false);
@@ -356,16 +368,22 @@ export default function ChatPage() {
       ? DONOR_QUICK_MESSAGES
       : userRole === 'ngo'
       ? NGO_QUICK_MESSAGES
+      : userRole === 'community'
+      ? COMMUNITY_QUICK_MESSAGES
       : RIDER_QUICK_MESSAGES;
   const activeDeliveryRoute =
     userRole === 'ngo'
-      ? '/ngo/collections'
+      ? (activeConv?.type === 'support' ? '/ngo/community-hub' : '/ngo/collections')
       : userRole === 'rider'
       ? '/rider-dashboard'
+      : userRole === 'community'
+      ? '/community/request-food'
       : '/donor-dashboard';
   const activeStatusLabel = activeConv
     ? activeConv.status === 'CLOSED'
-      ? 'Delivery Completed'
+      ? (activeConv.type === 'support' ? 'Support Thread Closed' : 'Delivery Completed')
+      : activeConv.type === 'support'
+      ? 'Active Support Chat'
       : DELIVERY_STATUS_LABELS[activeConv.deliveryStatus || ''] || 'Active Delivery'
     : '';
 
@@ -557,10 +575,10 @@ export default function ChatPage() {
                     <Link
                       to={activeDeliveryRoute}
                       className={styles.deliveryShortcutBtn}
-                      title="Return to Active Delivery & Live Map"
+                      title={activeConv.type === 'support' ? 'View Food Request' : 'Return to Active Delivery & Live Map'}
                     >
                       <Truck size={14} />
-                      <span>Active Delivery</span>
+                      <span>{activeConv.type === 'support' ? 'View Request' : 'Active Delivery'}</span>
                     </Link>
                   )}
                   {otherParticipant?.phone && !isClosed && (
@@ -570,6 +588,17 @@ export default function ChatPage() {
                     >
                       <Phone size={14} /> Call
                     </a>
+                  )}
+                  {otherParticipant?.id && !isClosed && (
+                    <button
+                      type="button"
+                      className={styles.callBtn}
+                      style={{ background: '#FEF2F2', color: '#B91C1C', borderColor: '#FECACA' }}
+                      onClick={() => setSafetyModalOpen(true)}
+                      title="Report or Block User"
+                    >
+                      <ShieldAlert size={14} /> Safety
+                    </button>
                   )}
                 </div>
               </div>
@@ -775,6 +804,84 @@ export default function ChatPage() {
           )}
         </div>
       </div>
+
+      {safetyModalOpen && activeConv && otherParticipant?.id && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(17, 24, 39, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 80,
+          }}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSafetySaving(true);
+              try {
+                await CommunityPortalService.blockOrReportChatUser(
+                  otherParticipant.id,
+                  activeConv.id,
+                  safetyAction,
+                  safetyReason.trim() || 'Reported from ShareBite messaging'
+                );
+                setSafetyModalOpen(false);
+                setSafetyReason('');
+                await loadConversations(true);
+              } catch (err: any) {
+                setSendError(err?.message || 'Unable to submit safety action.');
+              } finally {
+                setSafetySaving(false);
+              }
+            }}
+            style={{
+              background: '#fff',
+              borderRadius: 18,
+              padding: 20,
+              maxWidth: 420,
+              width: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              boxShadow: '0 20px 44px rgba(0,0,0,0.2)',
+            }}
+          >
+            <h3 style={{ margin: 0, fontSize: 16, color: '#192538' }}>Chat Safety: Block or Report</h3>
+            <p style={{ margin: 0, fontSize: 13, color: '#475569' }}>
+              Report inappropriate behavior or block {otherParticipant.name || 'this user'} from sending further messages.
+            </p>
+            <select
+              value={safetyAction}
+              onChange={(e) => setSafetyAction(e.target.value as any)}
+              style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid #E2E8F0' }}
+            >
+              <option value="report">Report Behavior Only</option>
+              <option value="block_and_report">Block &amp; Report (Closes Thread)</option>
+              <option value="block">Block User Only</option>
+            </select>
+            <textarea
+              rows={3}
+              required
+              placeholder="Briefly describe the issue..."
+              value={safetyReason}
+              onChange={(e) => setSafetyReason(e.target.value)}
+              style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid #E2E8F0', fontFamily: 'inherit' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" onClick={() => setSafetyModalOpen(false)} style={{ padding: '8px 14px', borderRadius: 9, border: '1px solid #CBD5E1', background: '#fff', cursor: 'pointer' }}>
+                Cancel
+              </button>
+              <button type="submit" disabled={safetySaving} style={{ padding: '8px 14px', borderRadius: 9, border: 'none', background: '#DC2626', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+                {safetySaving ? 'Submitting...' : 'Submit Safety Action'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

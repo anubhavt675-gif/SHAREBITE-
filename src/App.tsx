@@ -22,6 +22,7 @@ const DonorRegisterPage = lazyWithRetry(() => import('./pages/auth/DonorRegister
 const AcceptorRegisterPage = lazyWithRetry(() => import('./pages/auth/AcceptorRegisterPage'));
 const RiderRegisterPage = lazyWithRetry(() => import('./pages/auth/RiderRegisterPage'));
 const SingleRoleAuthPage = lazyWithRetry(() => import('./pages/auth/SingleRoleAuthPage'));
+const CommunityAuthPage = lazyWithRetry(() => import('./pages/auth/CommunityAuthPage'));
 const AuthCallbackPage = lazyWithRetry(() => import('./pages/auth/AuthCallbackPage'));
 const ForgotPasswordPage = lazyWithRetry(() => import('./pages/auth/ForgotPasswordPage'));
 const ResetPasswordPage = lazyWithRetry(() => import('./pages/auth/ResetPasswordPage'));
@@ -57,6 +58,14 @@ const NGOInventoryPage = lazyWithRetry(() => import('./pages/app/NGOInventoryPag
 const NGODistributionPage = lazyWithRetry(() => import('./pages/app/NGODistributionPage'));
 const NGOReportsPage = lazyWithRetry(() => import('./pages/app/NGOReportsPage'));
 const NGOVolunteersPage = lazyWithRetry(() => import('./pages/app/NGOVolunteersPage'));
+const NGOCommunityHubPage = lazyWithRetry(() => import('./pages/app/NGOCommunityHubPage'));
+const CommunityRequestFoodPage = lazyWithRetry(() => import('./pages/app/CommunityRequestFoodPage'));
+const CommunityFindNgosPage = lazyWithRetry(() => import('./pages/app/CommunityFindNgosPage'));
+const CommunityFoodDrivesPage = lazyWithRetry(() => import('./pages/app/CommunityFoodDrivesPage'));
+const CommunityVolunteerPage = lazyWithRetry(() => import('./pages/app/CommunityVolunteerPage'));
+const CommunityReportWastePage = lazyWithRetry(() => import('./pages/app/CommunityReportWastePage'));
+const CommunityActivitiesPage = lazyWithRetry(() => import('./pages/app/CommunityActivitiesPage'));
+const CommunityImpactPage = lazyWithRetry(() => import('./pages/app/CommunityImpactPage'));
 const DonorDonationsStatus = lazyWithRetry(() => import('./pages/app/DonorDonationsStatus'));
 const ChatPage = lazyWithRetry(() => import('./pages/app/ChatPage'));
 const NGODiscoveryPage = lazyWithRetry(() => import('./pages/app/NGODiscoveryPage'));
@@ -189,7 +198,7 @@ function AppRoutes() {
           <Route path="/register/acceptor" element={<PublicOnlyRoute><AcceptorRegisterPage initialMode="register" /></PublicOnlyRoute>} />
           <Route path="/register/ngo" element={<PublicOnlyRoute><AcceptorRegisterPage initialMode="register" /></PublicOnlyRoute>} />
           <Route path="/register/rider" element={<PublicOnlyRoute><RiderRegisterPage initialMode="register" /></PublicOnlyRoute>} />
-          <Route path="/register/community" element={<PublicOnlyRoute><SingleRoleAuthPage forcedRole="community" initialMode="signup" /></PublicOnlyRoute>} />
+          <Route path="/register/community" element={<PublicOnlyRoute><CommunityAuthPage initialMode="register" /></PublicOnlyRoute>} />
           <Route path="/register/:role" element={<PublicOnlyRoute><SingleRoleAuthPage initialMode="signup" /></PublicOnlyRoute>} />
 
           {/* Dedicated pages per role (Login mode) */}
@@ -198,7 +207,7 @@ function AppRoutes() {
           <Route path="/login/acceptor" element={<PublicOnlyRoute><AcceptorRegisterPage initialMode="login" /></PublicOnlyRoute>} />
           <Route path="/login/ngo" element={<PublicOnlyRoute><AcceptorRegisterPage initialMode="login" /></PublicOnlyRoute>} />
           <Route path="/login/rider" element={<PublicOnlyRoute><RiderRegisterPage initialMode="login" /></PublicOnlyRoute>} />
-          <Route path="/login/community" element={<PublicOnlyRoute><SingleRoleAuthPage forcedRole="community" initialMode="login" /></PublicOnlyRoute>} />
+          <Route path="/login/community" element={<PublicOnlyRoute><CommunityAuthPage initialMode="login" /></PublicOnlyRoute>} />
           <Route path="/login/:role" element={<PublicOnlyRoute><SingleRoleAuthPage initialMode="login" /></PublicOnlyRoute>} />
           <Route path="/signup" element={<Navigate to="/register" replace />} />
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
@@ -241,10 +250,20 @@ function AppRoutes() {
             <Route path="/ngo/distribution" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGODistributionPage /></RoleRouteGuard>} />
             <Route path="/ngo/reports" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOReportsPage /></RoleRouteGuard>} />
             <Route path="/ngo/volunteers" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOVolunteersPage /></RoleRouteGuard>} />
+            <Route path="/ngo/community-hub" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><NGOCommunityHubPage /></RoleRouteGuard>} />
             <Route path="/ngo/verification" element={<RoleRouteGuard allowedRoles={['ngo', 'receiver', 'acceptor', 'admin']}><VerificationPage /></RoleRouteGuard>} />
 
             {/* Role 4: Beneficiary / Community Member Experience */}
             <Route path="/community-dashboard" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><BeneficiaryDashboardPage /></RoleRouteGuard>} />
+            <Route path="/community/dashboard" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><BeneficiaryDashboardPage /></RoleRouteGuard>} />
+            <Route path="/community/request-food" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><CommunityRequestFoodPage /></RoleRouteGuard>} />
+            <Route path="/community/requests" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><CommunityRequestFoodPage /></RoleRouteGuard>} />
+            <Route path="/community/find-ngos" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><CommunityFindNgosPage /></RoleRouteGuard>} />
+            <Route path="/community/food-drives" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><CommunityFoodDrivesPage /></RoleRouteGuard>} />
+            <Route path="/community/volunteer" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><CommunityVolunteerPage /></RoleRouteGuard>} />
+            <Route path="/community/report-waste" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><CommunityReportWastePage /></RoleRouteGuard>} />
+            <Route path="/community/activities" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><CommunityActivitiesPage /></RoleRouteGuard>} />
+            <Route path="/community/impact" element={<RoleRouteGuard allowedRoles={['community', 'admin']}><CommunityImpactPage /></RoleRouteGuard>} />
 
             {/* Shared Authorized Modules */}
             <Route path="/discover" element={<DiscoverPage />} />

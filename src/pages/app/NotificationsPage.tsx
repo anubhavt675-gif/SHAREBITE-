@@ -56,6 +56,14 @@ export default function NotificationsPage() {
     const targetUrl = n.actionUrl || n.data?.url;
     if (targetUrl) {
       navigate(targetUrl);
+    } else if (n.data?.support_request_id) {
+      navigate(canonicalRole === 'ngo' ? '/ngo/community-hub' : '/community/request-food');
+    } else if (n.data?.event_id) {
+      navigate(canonicalRole === 'ngo' ? '/ngo/community-hub' : '/community/food-drives');
+    } else if (n.data?.application_id || n.data?.activity_id) {
+      navigate(canonicalRole === 'ngo' ? '/ngo/community-hub' : '/community/volunteer');
+    } else if (n.data?.report_id) {
+      navigate(canonicalRole === 'ngo' ? '/ngo/community-hub' : '/community/report-waste');
     } else if (n.data?.claimId || n.type?.includes('claim')) {
       navigate(canonicalRole === 'donor' ? '/donor-donations' : '/my-claims');
     } else if (n.data?.taskId || n.type?.includes('rider') || n.type?.includes('transit')) {
@@ -65,7 +73,7 @@ export default function NotificationsPage() {
     } else if (n.relatedFoodId) {
       navigate(`/donations/${n.relatedFoodId}`);
     } else if (n.type?.includes('donation')) {
-      navigate('/discover');
+      navigate(canonicalRole === 'community' ? '/community/find-ngos' : '/discover');
     }
   };
 

@@ -336,15 +336,151 @@ function NGOTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   );
 }
 
+function CommunityTopHeader({ onToggleSidebar }: { onToggleSidebar: () => void }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const userId = user?.id;
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    NotificationsService.getUnreadCount(userId).then((c) => {
+      if (active) setUnreadCount(c > 0 ? c : 0);
+    });
+    const sub = NotificationsService.subscribeToNotifications(userId, () => {
+      if (active) setUnreadCount((c) => c + 1);
+    });
+    return () => {
+      active = false;
+      sub.unsubscribe();
+    };
+  }, [userId]);
+
+  const memberName = user?.name || 'Community Member';
+
+  return (
+    <header className={styles.riderHeader}>
+      <div className={styles.riderHeaderLeft}>
+        <button
+          type="button"
+          className={styles.riderMenuBtn}
+          onClick={onToggleSidebar}
+          aria-label="Toggle navigation"
+        >
+          <Menu size={20} />
+        </button>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '7px 14px',
+            borderRadius: 12,
+            background: '#EAF4EC',
+            border: '1px solid #CCE3D2',
+            color: '#194D3A',
+            fontWeight: 800,
+            fontSize: 13.5,
+          }}
+        >
+          <Users size={16} />
+          <span>Community Member Portal</span>
+        </div>
+      </div>
+
+      <div className={styles.riderHeaderRight}>
+        <Link
+          to="/community/request-food"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '7px 14px',
+            borderRadius: 999,
+            background: '#F45100',
+            color: '#FFFFFF',
+            fontSize: 12.5,
+            fontWeight: 700,
+            textDecoration: 'none',
+          }}
+        >
+          Request Food Support
+        </Link>
+
+        <Link to="/notifications" className={styles.riderNotifBtn} aria-label="Notifications">
+          <Bell size={20} />
+          {unreadCount > 0 && <span className={styles.riderNotifDot}>{unreadCount}</span>}
+        </Link>
+
+        <div className={styles.riderProfileWrap}>
+          <button
+            type="button"
+            className={styles.riderProfileBtn}
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-label="Community profile menu"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 9,
+              padding: '4px 10px 4px 5px',
+              borderRadius: 999,
+              background: '#FFFFFF',
+              border: '1px solid #ECE3D8',
+            }}
+          >
+            <UserAvatar size={34} src={user?.avatar} name={memberName} />
+            <span style={{ fontWeight: 700, fontSize: 13.5, color: '#192538', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {memberName}
+            </span>
+            <ChevronDown size={14} color="#475569" />
+          </button>
+
+          {menuOpen && (
+            <div className={styles.riderDropdown}>
+              <div className={styles.riderDropdownHead}>
+                <strong>{memberName}</strong>
+                <span>{user?.location?.city || 'Community Member'}</span>
+              </div>
+              <Link to="/community/activities" className={styles.riderDropItem} onClick={() => setMenuOpen(false)}>
+                <MessageSquare size={14} /> My Activities
+              </Link>
+              <Link to="/profile" className={styles.riderDropItem} onClick={() => setMenuOpen(false)}>
+                <User size={14} /> Profile
+              </Link>
+              <Link to="/settings" className={styles.riderDropItem} onClick={() => setMenuOpen(false)}>
+                <Settings size={14} /> Settings
+              </Link>
+              <button
+                type="button"
+                className={`${styles.riderDropItem} ${styles.riderDropDanger}`}
+                onClick={async () => {
+                  setMenuOpen(false);
+                  await logout();
+                  navigate('/login/community', { replace: true });
+                }}
+              >
+                <LogOut size={14} /> Logout
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
+
 export default function AppShell() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { user } = useAuth();
   const role = normalizeRole(user?.role);
   const isRider = role === 'rider';
   const isNgo = role === 'ngo';
+  const isCommunity = role === 'community';
 
-  // Donor, Community, and Admin keep the exact original Navbar + Sidebar shell untouched.
-  if (!isRider && !isNgo) {
+  // Donor and Admin keep the exact original Navbar + Sidebar shell untouched.
+  if (!isRider && !isNgo && !isCommunity) {
     return (
       <div className={styles.shell}>
         <Navbar onToggleSidebar={() => setSidebarOpen(s => !s)} />
@@ -369,10 +505,12 @@ export default function AppShell() {
         <div className={styles.content}>
           {isNgo ? (
             <NGOTopHeader onToggleSidebar={() => setSidebarOpen(s => !s)} />
+          ) : isCommunity ? (
+            <CommunityTopHeader onToggleSidebar={() => setSidebarOpen(s => !s)} />
           ) : (
             <RiderTopHeader onToggleSidebar={() => setSidebarOpen(s => !s)} />
           )}
-          <ErrorBoundary fallbackTitle={isNgo ? 'NGO section could not load' : 'Rider section could not load'}>
+          <ErrorBoundary fallbackTitle={isNgo ? 'NGO section could not load' : isCommunity ? 'Community Portal section could not load' : 'Rider section could not load'}>
             <Outlet />
           </ErrorBoundary>
         </div>

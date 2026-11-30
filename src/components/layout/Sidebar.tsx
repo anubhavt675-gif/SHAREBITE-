@@ -1,10 +1,11 @@
 import { Fragment, useMemo, useState, useEffect } from 'react';
 import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutGrid, Search, Utensils, MapPin, ClipboardList,
+  LayoutGrid, Search, Utensils, ClipboardList,
   BarChart2, User, Settings, ShieldCheck, ShieldAlert, X, Leaf,
-  Truck, Plus, MessageSquare, Heart, Building2, Home, Wallet, LogOut, Bike,
-  Package, ShoppingBag, Bell, ArrowRight, Boxes, Share2, Navigation, Users
+  Truck, Plus, MessageSquare, Building2, Home, Wallet, LogOut, Bike,
+  Package, ShoppingBag, Bell, ArrowRight, Boxes, Share2, Navigation, Users,
+  HeartHandshake, Calendar, Award, AlertTriangle, Activity
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { normalizeRole } from '../../services/auth';
@@ -36,7 +37,8 @@ export default function Sidebar({ open, onClose }: Props) {
   const role = normalizeRole(user?.role);
   const isRider = role === 'rider';
   const isNgo = role === 'ngo';
-  const isDedicatedShell = isRider || isNgo;
+  const isCommunity = role === 'community';
+  const isDedicatedShell = isRider || isNgo || isCommunity;
   const userId = user?.id;
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
@@ -218,6 +220,13 @@ export default function Sidebar({ open, onClose }: Props) {
           },
           {
             section: 'Organization',
+            to: '/ngo/community-hub',
+            icon: <HeartHandshake size={18} />,
+            label: 'Community Hub',
+            matchPaths: ['/ngo/community-hub'],
+          },
+          {
+            section: 'Organization',
             to: '/ngo/reports',
             icon: <BarChart2 size={18} />,
             label: 'Impact Reports',
@@ -236,13 +245,79 @@ export default function Sidebar({ open, onClose }: Props) {
 
       case 'community':
         return [
-          { to: '/community-dashboard', icon: <Heart size={18} />, label: 'Community Meals' },
-          { to: '/discover', icon: <Search size={18} />, label: 'Find Free Food' },
-          { to: '/requests', icon: <ClipboardList size={18} />, label: 'My Food Requests' },
-          { to: '/map', icon: <MapPin size={18} />, label: 'Distribution Centers' },
-          { to: '/chat', icon: <MessageSquare size={18} />, label: 'Messages', badge: chatBadge },
-          { to: '/profile', icon: <User size={18} />, label: 'My Profile' },
-          { to: '/settings', icon: <Settings size={18} />, label: 'Settings' },
+          {
+            section: 'Main Menu',
+            to: '/community-dashboard',
+            icon: <LayoutGrid size={18} />,
+            label: 'Dashboard',
+            matchPaths: ['/community-dashboard', '/community/dashboard'],
+          },
+          {
+            section: 'Main Menu',
+            to: '/community/request-food',
+            icon: <HeartHandshake size={18} />,
+            label: 'Request Food Support',
+            matchPaths: ['/community/request-food', '/community/requests', '/requests'],
+          },
+          {
+            section: 'Main Menu',
+            to: '/community/find-ngos',
+            icon: <Building2 size={18} />,
+            label: 'Find NGOs',
+            matchPaths: ['/community/find-ngos', '/ngos'],
+          },
+          {
+            section: 'Main Menu',
+            to: '/community/food-drives',
+            icon: <Calendar size={18} />,
+            label: 'Food Drives',
+            matchPaths: ['/community/food-drives'],
+          },
+          {
+            section: 'Community',
+            to: '/community/volunteer',
+            icon: <Users size={18} />,
+            label: 'Become a Volunteer',
+            matchPaths: ['/community/volunteer'],
+          },
+          {
+            section: 'Community',
+            to: '/community/report-waste',
+            icon: <AlertTriangle size={18} />,
+            label: 'Report Food Waste',
+            matchPaths: ['/community/report-waste'],
+          },
+          {
+            section: 'Community',
+            to: '/community/activities',
+            icon: <Activity size={18} />,
+            label: 'My Activities',
+            matchPaths: ['/community/activities'],
+          },
+          {
+            section: 'Community',
+            to: '/community/impact',
+            icon: <Award size={18} />,
+            label: 'My Impact',
+            matchPaths: ['/community/impact', '/impact-dashboard'],
+          },
+          {
+            section: 'Communication',
+            to: '/chat',
+            icon: <MessageSquare size={18} />,
+            label: 'Messages',
+            badge: chatBadge,
+            matchPaths: ['/chat'],
+          },
+          {
+            section: 'Communication',
+            to: '/notifications',
+            icon: <Bell size={18} />,
+            label: 'Notifications',
+            badge: notifBadge,
+          },
+          { section: 'Account', to: '/profile', icon: <User size={18} />, label: 'Profile' },
+          { section: 'Account', to: '/settings', icon: <Settings size={18} />, label: 'Settings' },
         ];
 
       case 'admin':
@@ -456,6 +531,44 @@ export default function Sidebar({ open, onClose }: Props) {
               }}
             >
               Create Food Request <ArrowRight size={13} />
+            </Link>
+          </div>
+        ) : isCommunity ? (
+          <div
+            style={{
+              margin: '12px 14px 16px',
+              padding: '16px 14px',
+              background: 'linear-gradient(180deg, #F4FAF5 0%, #EAF4EC 100%)',
+              border: '1px solid #BFE0C8',
+              borderRadius: 16,
+              textAlign: 'center',
+            }}
+          >
+            <p style={{ margin: '0 0 6px', fontSize: 13.5, fontWeight: 800, color: '#194D3A', lineHeight: 1.3 }}>
+              Together for a<br />Hunger-Free India
+            </p>
+            <p style={{ margin: '0 0 10px', fontSize: 11.5, color: '#4B6356' }}>
+              Request dignified support or join a nearby food drive.
+            </p>
+            <Link
+              to="/community/food-drives"
+              onClick={() => { if (window.innerWidth < 1024) onClose(); }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                width: '100%',
+                background: '#F45100',
+                color: '#FFFFFF',
+                padding: '9px 12px',
+                borderRadius: 10,
+                fontSize: 12.5,
+                fontWeight: 700,
+                textDecoration: 'none',
+              }}
+            >
+              Join a Food Drive <ArrowRight size={13} />
             </Link>
           </div>
         ) : isRider ? (

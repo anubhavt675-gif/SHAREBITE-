@@ -71,6 +71,13 @@ export type NotificationType =
   | 'ngo_verification_submitted'
   | 'quality_verified'
   | 'verification_update'
+  | 'community_request_created'
+  | 'community_request_update'
+  | 'food_drive_published'
+  | 'food_drive_registered'
+  | 'volunteer_application_update'
+  | 'volunteer_hours_verified'
+  | 'waste_report_update'
   | 'system';
 
 export type FoodCategory =
@@ -96,6 +103,19 @@ export interface Location {
   pincode?: string;
 }
 
+export interface CommunityNotificationPreferences {
+  email_notifications: boolean;
+  push_notifications: boolean;
+  event_reminders: boolean;
+  request_updates: boolean;
+}
+
+export interface CommunityPrivacyPreferences {
+  hide_exact_address: boolean;
+  allow_ngo_contact: boolean;
+  share_city_only: boolean;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -114,6 +134,8 @@ export interface User {
   serviceRadiusKm?: number;
   operatingHours?: string;
   dailyCapacity?: number;
+  notificationPreferences?: CommunityNotificationPreferences;
+  privacyPreferences?: CommunityPrivacyPreferences;
   totalDonations: number;
   totalRescues: number;
   createdAt: string;
@@ -293,9 +315,10 @@ export type ConversationStatus = 'ACTIVE' | 'CLOSED';
 
 export interface Conversation {
   id: string;
-  type: 'direct' | 'donation' | 'delivery';
+  type: 'direct' | 'donation' | 'delivery' | 'support';
   relatedListingId?: string;
   relatedTaskId?: string;
+  relatedSupportRequestId?: string;
   donorId?: string;
   riderId?: string;
   status: ConversationStatus;
@@ -580,5 +603,227 @@ export interface NGOExtendedDashboardMetrics {
   monthlyFoodSavedKg: number;
   monthlyMealsDistributed: number;
 }
+
+// ==============================================================================
+// Community Member Portal Types
+// ==============================================================================
+
+export type CommunityRequestStatus =
+  | 'submitted'
+  | 'under_review'
+  | 'accepted_by_ngo'
+  | 'food_arranged'
+  | 'fulfilled'
+  | 'cancelled'
+  | 'declined'
+  | 'expired';
+
+export interface CommunityFoodRequest {
+  id: string;
+  requesterId: string;
+  requesterName?: string;
+  assignedNgoId?: string | null;
+  assignedNgoName?: string | null;
+  assignedFoodListingId?: string | null;
+  assignedDistributionRecordId?: string | null;
+  assignedDeliveryId?: string | null;
+  assignedDeliveryTaskId?: string | null;
+  peopleCount: number;
+  dietaryPreference: 'veg' | 'non_veg' | 'vegan' | 'halal' | 'any';
+  urgencyLevel: 'low' | 'medium' | 'high' | 'critical';
+  deliveryOrPickup: 'pickup' | 'delivery' | 'either';
+  city: string;
+  areaLocality: string;
+  privateAddress?: string | null;
+  contactPhone?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  neededBy?: string | null;
+  notes?: string | null;
+  ngoResponseNotes?: string | null;
+  fulfillmentMethod?: string | null;
+  status: CommunityRequestStatus;
+  acceptedAt?: string | null;
+  foodArrangedAt?: string | null;
+  fulfilledAt?: string | null;
+  cancelledAt?: string | null;
+  expiredAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FoodDriveEvent {
+  id: string;
+  ngoId: string;
+  ngoName?: string;
+  ngoVerified?: boolean;
+  title: string;
+  description: string;
+  driveType: 'food_distribution' | 'community_kitchen' | 'packing_drive' | 'awareness_camp' | 'relief_camp';
+  city: string;
+  areaLocality: string;
+  venueAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  startsAt: string;
+  endsAt: string;
+  registrationDeadline?: string | null;
+  maxCapacity: number;
+  registeredCount: number;
+  mealsPlanned: number;
+  minorSupervisionRequired: boolean;
+  contactPhone?: string | null;
+  status: 'upcoming' | 'ongoing' | 'completed' | 'cancelled';
+  myRegistration?: FoodDriveRegistration | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FoodDriveRegistration {
+  id: string;
+  eventId: string;
+  userId: string;
+  userName?: string;
+  participantRole: 'volunteer' | 'beneficiary_family' | 'supporter';
+  attendeesCount: number;
+  status: 'registered' | 'attended' | 'cancelled' | 'no_show';
+  reminderEnabled: boolean;
+  isMinorSupervisedConfirmed: boolean;
+  hoursContributed: number;
+  notes?: string | null;
+  registeredAt: string;
+  attendedAt?: string | null;
+  cancelledAt?: string | null;
+  updatedAt: string;
+}
+
+export type VolunteerCategory =
+  | 'food_packing'
+  | 'community_distribution'
+  | 'event_coordination'
+  | 'awareness_outreach'
+  | 'surplus_reporting';
+
+export interface CommunityVolunteerApplication {
+  id: string;
+  userId: string;
+  userName?: string;
+  userCity?: string;
+  preferredNgoId?: string | null;
+  preferredNgoName?: string | null;
+  assignedNgoId?: string | null;
+  assignedNgoName?: string | null;
+  volunteerCategory: VolunteerCategory;
+  city: string;
+  availability: string;
+  skills?: string | null;
+  motivation?: string | null;
+  isAdultOrSupervised: boolean;
+  status: 'applied' | 'under_review' | 'approved' | 'activity_assigned' | 'completed' | 'rejected' | 'withdrawn';
+  reviewerNotes?: string | null;
+  reviewedAt?: string | null;
+  assignedActivityTitle?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VolunteerActivity {
+  id: string;
+  userId: string;
+  userName?: string;
+  applicationId?: string | null;
+  ngoId: string;
+  ngoName?: string | null;
+  eventId?: string | null;
+  activityTitle: string;
+  activityCategory: string;
+  activityDate: string;
+  hoursVerified: number;
+  mealsSupported: number;
+  verificationStatus: 'assigned' | 'logged' | 'verified_by_ngo' | 'rejected';
+  certificateCode?: string | null;
+  notes?: string | null;
+  verifiedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FoodWasteReport {
+  id: string;
+  reporterId: string;
+  reporterName?: string;
+  assignedNgoId?: string | null;
+  assignedNgoName?: string | null;
+  title: string;
+  sourceType: 'event_leftover' | 'restaurant_excess' | 'hostel_canteen' | 'market_surplus' | 'expired_spoilage' | 'other';
+  estimatedQuantity: number;
+  quantityUnit: string;
+  safetyCondition: 'fresh_edible' | 'needs_inspection' | 'unsafe_compost_only';
+  permissionConfirmed: boolean;
+  city: string;
+  generalArea: string;
+  privateLandmark?: string | null;
+  photoUrl?: string | null;
+  description: string;
+  status: 'submitted' | 'under_review' | 'resolved' | 'closed' | 'dismissed';
+  resolutionNotes?: string | null;
+  resolvedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityDashboardSummary {
+  openRequests: number;
+  fulfilledRequests: number;
+  mealsReceived: number;
+  registeredDrives: number;
+  attendedDrives: number;
+  volunteerHours: number;
+  reportsSubmitted: number;
+  reportsResolved: number;
+  volunteerStatus: string;
+  verifiedNgosCount: number;
+}
+
+export interface VerifiedNGODirectoryItem {
+  id: string;
+  organizationName: string;
+  fullName?: string;
+  city: string;
+  address: string;
+  organizationDescription: string;
+  preferredFoodTypes: string[];
+  operatingHours?: string;
+  dailyCapacity?: number;
+  serviceRadiusKm?: number;
+  isVerified: boolean;
+  verificationStatus: string;
+  avatarUrl?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  distanceKm?: number | null;
+  activeDrivesCount: number;
+}
+
+export interface CommunityImpactSummary {
+  summary: CommunityDashboardSummary;
+  monthly: Array<{
+    month: string;
+    meals_supported: number;
+    volunteer_hours: number;
+    drives_attended: number;
+  }>;
+  certificates: Array<{
+    id: string;
+    certificate_code: string;
+    activity_title: string;
+    activity_category: string;
+    hours_verified: number;
+    meals_supported: number;
+    verified_at: string;
+    ngo_name: string;
+  }>;
+}
+
 
 

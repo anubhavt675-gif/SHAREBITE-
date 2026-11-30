@@ -26,7 +26,7 @@ interface AuthContextType {
     city?: string;
     dateOfBirth?: string;
   }) => Promise<{ user: User; sessionExists: boolean }>;
-  signInWithGoogle: (intendedRole: 'donor' | 'acceptor' | 'rider') => Promise<void>;
+  signInWithGoogle: (intendedRole: 'donor' | 'acceptor' | 'rider' | 'community') => Promise<void>;
   handleOAuthCallback: () => Promise<User>;
   logout: () => Promise<void>;
   updateProfile: (updates: Partial<User>) => Promise<void>;
@@ -344,7 +344,7 @@ export function AuthProvider({ children, onSessionReset }: AuthProviderProps) {
     [setUserIfChanged]
   );
 
-  const signInWithGoogle = useCallback(async (intendedRole: 'donor' | 'acceptor' | 'rider') => {
+  const signInWithGoogle = useCallback(async (intendedRole: 'donor' | 'acceptor' | 'rider' | 'community') => {
     await AuthService.signInWithGoogle(intendedRole);
   }, []);
 

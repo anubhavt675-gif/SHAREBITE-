@@ -101,7 +101,7 @@ export default function SingleRoleAuthPage({ forcedRole, initialMode }: SingleRo
     setMismatchRedirect(null);
     setGoogleLoading(true);
     try {
-      await signInWithGoogle(activeRole === 'community' ? 'donor' : activeRole);
+      await signInWithGoogle(activeRole);
     } catch (err: any) {
       setError(err.message || 'Google sign-in could not be started.');
       setGoogleLoading(false);

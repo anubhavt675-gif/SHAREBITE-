@@ -12,6 +12,7 @@ export default function ProfilePage() {
   const canonicalRole = normalizeRole(user?.role);
   const isRider = canonicalRole === 'rider';
   const isNgo = canonicalRole === 'ngo';
+  const isCommunity = canonicalRole === 'community';
   const [riderRec, setRiderRec] = useState<RiderProfileRecord | null>(null);
   const [vehicleType, setVehicleType] = useState('bike');
   const [vehicleNumber, setVehicleNumber] = useState('');
@@ -38,6 +39,19 @@ export default function ProfilePage() {
   const [city, setCity] = useState(user?.location?.city || '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setName(user.name || '');
+    setBio(user.bio || '');
+    setPhone(user.phone || '');
+    setCity(user.location?.city || '');
+    setOrganizationName(user.organizationName || '');
+    setAddress(user.location?.address || '');
+    setOperatingHours(user.operatingHours || '');
+    setDailyCapacity(user.dailyCapacity ?? 100);
+    setServiceRadiusKm(user.serviceRadiusKm ?? 15);
+  }, [user]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -172,14 +186,14 @@ export default function ProfilePage() {
           <div className={styles.profileStats}>
             <div className={styles.stat}>
               <span className={styles.statVal}>
-                {isRider ? (riderRec?.totalDeliveries ?? 0) : (user?.totalDonations || 0)}
+                {isRider ? (riderRec?.totalDeliveries ?? 0) : isCommunity ? (user?.totalRescues || 0) : (user?.totalDonations || 0)}
               </span>
-              <span className={styles.statLbl}>{isRider ? 'Deliveries' : 'Donations'}</span>
+              <span className={styles.statLbl}>{isRider ? 'Deliveries' : isCommunity ? 'Meals Supported' : 'Donations'}</span>
             </div>
             <div className={styles.statDivider} />
             <div className={styles.stat}>
-              <span className={styles.statVal}>{user?.totalRescues || 0}</span>
-              <span className={styles.statLbl}>Rescues</span>
+              <span className={styles.statVal}>{isCommunity ? (user?.location?.city || 'India') : (user?.totalRescues || 0)}</span>
+              <span className={styles.statLbl}>{isCommunity ? 'Area' : 'Rescues'}</span>
             </div>
           </div>
         </div>

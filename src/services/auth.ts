@@ -159,11 +159,11 @@ function mapProfileToUser(profile: Record<string, any>): User {
           address: profile.address || '',
           city: profile.city || '',
         }
-        : profile.address
+        : profile.address || profile.city
           ? {
             latitude: 0,
             longitude: 0,
-            address: profile.address,
+            address: profile.address || '',
             city: profile.city || '',
           }
           : undefined,
@@ -173,6 +173,8 @@ function mapProfileToUser(profile: Record<string, any>): User {
     serviceRadiusKm: profile.service_radius_km ?? 15,
     operatingHours: profile.operating_hours || undefined,
     dailyCapacity: profile.daily_capacity ?? undefined,
+    notificationPreferences: profile.notification_preferences || undefined,
+    privacyPreferences: profile.privacy_preferences || undefined,
     totalDonations: Number(profile.total_donations || 0),
     totalRescues: Number(profile.total_rescues || 0),
     createdAt: profile.created_at,
@@ -481,7 +483,7 @@ export const AuthService = {
     return { user: pendingUser, sessionExists };
   },
 
-  async signInWithGoogle(intendedRole: 'donor' | 'acceptor' | 'rider'): Promise<void> {
+  async signInWithGoogle(intendedRole: 'donor' | 'acceptor' | 'rider' | 'community'): Promise<void> {
     const canonical = normalizeRole(intendedRole);
     const effectiveRole: CanonicalRole = canonical && canonical !== 'admin' ? canonical : 'donor';
 
